@@ -783,11 +783,27 @@ impl Shell {
         // Prefer a NON-sRGB surface: the composite shader encodes its
         // own gamma; formats[0] on RADV is typically Bgra8UnormSrgb
         // and double-encoding washed the live beam (wave-2.5 root #3).
+        // It must also be a format this device can render. Sway's
+        // Wayland surface offers
+        // Rgba16Unorm first on RADV; taking it made egui build its
+        // pipeline against a 16-bit-norm target, which needs the
+        // TEXTURE_FORMAT_16BIT_NORM device feature we never request —
+        // so create_render_pipeline panicked and the window vanished
+        // mid-session (Ben's "disappears for no reason", 2026-07-27).
+        // Greenhouse had been papering over it by forcing an X11
+        // bridge, whose winit xkb path then double-freed the keymap.
+        // Filter to formats this device can actually render, and only
+        // widen if we ask for the matching feature.
+        let renderable = |format: &wgpu::TextureFormat| {
+            format.required_features().is_empty()
+                || device.features().contains(format.required_features())
+        };
         let surface_format = capabilities
             .formats
             .iter()
             .copied()
-            .find(|format| !format.is_srgb())
+            .find(|format| !format.is_srgb() && renderable(format))
+            .or_else(|| capabilities.formats.iter().copied().find(renderable))
             .unwrap_or(capabilities.formats[0]);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

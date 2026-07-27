@@ -36,3 +36,4 @@ Rules:
 - 2026-07-18 [correction] Leave the implementation uncommitted and unpushed for orchestrator review.
 - 2026-07-18 [ask] Write the gain-verb implementation report, including line refs and verbatim gate outputs, to the requested scratchpad path.
 - 2026-07-22 [ask] Perform a final cleanup pass in the Phosphor repository after Nexus Mobile, preserving existing work and validating before commit and push.
+- 2026-07-27 [bugfix] Phosphor's window "disappears for seemingly no reason" mid-session (Ben, via Greenhouse). Root cause: the Wayland surface offers Rgba16Unorm first on RADV, and the non-sRGB surface-format preference selected it; egui then built its pipeline against a 16-bit-norm target requiring TEXTURE_FORMAT_16BIT_NORM, a device feature never requested, so create_render_pipeline panicked. Fixed by only selecting surface formats whose required_features the device actually has.
