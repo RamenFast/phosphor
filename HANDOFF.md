@@ -1,6 +1,6 @@
 # Handoff — next session starts here
 
-## v4.7.3 RELEASE CANDIDATE (August 1, 2026 — native Wayland surface repair)
+## v4.7.3 SHIPPED (August 1, 2026 — native Wayland surface repair)
 
 The workspace and package metadata now report 4.7.3. BUGLOG #21 owns the AMD/RADV
 failure: Sway can advertise `Rgba16Unorm` before 8-bit formats, but Phosphor now
@@ -10,10 +10,10 @@ renderable sRGB fallback. Commit `885b2da` carries the earlier live Sway receipt
 
 Greenhouse 35-phosphor requires 4.7.3 or newer and can plant a checksum-pinned deb
 payload in user space, so an older `/usr/bin/phosphor` cannot silently re-enable
-the broken native-Wayland path. Local tag `v4.7.3` and the user-space installation
-are complete and verified: the installed binary matches both package payloads and
-reports `phosphor 4.7.3 (v4)`. Master push, tag push, and GitHub release publication
-remain pending.
+the broken native-Wayland path. Tag `v4.7.3` is published as the latest GitHub
+release with deb, RPM, source, `SHA256SUMS`, and a fresh native-Wayland screenshot:
+<https://github.com/RamenFast/phosphor/releases/tag/v4.7.3>. The installed user-space
+binary matches both package payloads and reports `phosphor 4.7.3 (v4)`.
 
 ## v4.7.0 SHIPPED (July 11, 2026 — the UX-round release; Ben: "yup ship")
 
