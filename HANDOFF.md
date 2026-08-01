@@ -10,8 +10,10 @@ renderable sRGB fallback. Commit `885b2da` carries the earlier live Sway receipt
 
 Greenhouse 35-phosphor requires 4.7.3 or newer and can plant a checksum-pinned deb
 payload in user space, so an older `/usr/bin/phosphor` cannot silently re-enable
-the broken native-Wayland path. Publication, tagging, installation, and process
-signaling were intentionally outside this repair session.
+the broken native-Wayland path. Local tag `v4.7.3` and the user-space installation
+are complete and verified: the installed binary matches both package payloads and
+reports `phosphor 4.7.3 (v4)`. Master push, tag push, and GitHub release publication
+remain pending.
 
 ## v4.7.0 SHIPPED (July 11, 2026 — the UX-round release; Ben: "yup ship")
 
