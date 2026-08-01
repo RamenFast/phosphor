@@ -96,6 +96,21 @@ pub fn parse_args(arguments: &[String]) -> ShellArgs {
     args
 }
 
+fn select_surface_format(
+    formats: &[wgpu::TextureFormat],
+    device_features: wgpu::Features,
+) -> wgpu::TextureFormat {
+    let renderable = |format: &wgpu::TextureFormat| {
+        device_features.contains(format.required_features())
+    };
+    formats
+        .iter()
+        .copied()
+        .find(|format| !format.is_srgb() && renderable(format))
+        .or_else(|| formats.iter().copied().find(renderable))
+        .unwrap_or(formats[0])
+}
+
 struct Graphics {
     window: std::sync::Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -789,22 +804,12 @@ impl Shell {
         // pipeline against a 16-bit-norm target, which needs the
         // TEXTURE_FORMAT_16BIT_NORM device feature we never request —
         // so create_render_pipeline panicked and the window vanished
-        // mid-session (Ben's "disappears for no reason", 2026-07-27).
+        // mid-session (Ben's "disappears for no reason", BUGLOG #21).
         // Greenhouse had been papering over it by forcing an X11
         // bridge, whose winit xkb path then double-freed the keymap.
         // Filter to formats this device can actually render, and only
         // widen if we ask for the matching feature.
-        let renderable = |format: &wgpu::TextureFormat| {
-            format.required_features().is_empty()
-                || device.features().contains(format.required_features())
-        };
-        let surface_format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb() && renderable(format))
-            .or_else(|| capabilities.formats.iter().copied().find(renderable))
-            .unwrap_or(capabilities.formats[0]);
+        let surface_format = select_surface_format(&capabilities.formats, device.features());
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
@@ -4402,7 +4407,7 @@ pub fn run(arguments: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{mini_resize_zone, workarea_cache_fresh};
+    use super::{mini_resize_zone, select_surface_format, workarea_cache_fresh};
     use std::time::Duration;
     use winit::window::ResizeDirection as R;
 
@@ -4457,5 +4462,27 @@ mod tests {
         assert!(workarea_cache_fresh(Duration::from_secs(29)));
         assert!(!workarea_cache_fresh(Duration::from_secs(30)));
         assert!(!workarea_cache_fresh(Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn surface_format_skips_unsupported_radv_rgba16() {
+        use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba16Unorm};
+
+        let formats = [Rgba16Unorm, Bgra8UnormSrgb, Bgra8Unorm];
+        assert_eq!(
+            select_surface_format(&formats, wgpu::Features::empty()),
+            Bgra8Unorm
+        );
+    }
+
+    #[test]
+    fn surface_format_falls_back_to_renderable_srgb() {
+        use wgpu::TextureFormat::{Bgra8UnormSrgb, Rgba16Unorm};
+
+        let formats = [Rgba16Unorm, Bgra8UnormSrgb];
+        assert_eq!(
+            select_surface_format(&formats, wgpu::Features::empty()),
+            Bgra8UnormSrgb
+        );
     }
 }

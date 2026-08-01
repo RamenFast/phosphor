@@ -12,7 +12,7 @@ repository.workspace = true
 name = "phosphor"
 summary = "CRT-style XY oscilloscope for desktop audio"
 assets = [
-  { source = "../../target/release/phosphor", dest = "/usr/bin/phosphor", mode = "755" },
+  { source = "../../target/rpm-stage/phosphor", dest = "/usr/bin/phosphor", mode = "755" },
   { source = "../../kits/haunt.phoskit", dest = "/usr/share/phosphor/kits/haunt.phoskit", mode = "644" },
   { source = "../../kits/heartbeat.phoskit", dest = "/usr/share/phosphor/kits/heartbeat.phoskit", mode = "644" },
   { source = "../../kits/orbit.phoskit", dest = "/usr/share/phosphor/kits/orbit.phoskit", mode = "644" },

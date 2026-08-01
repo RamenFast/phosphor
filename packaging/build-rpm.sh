@@ -16,6 +16,8 @@ cd "$project_directory"
 cargo build --release --quiet -p phosphor-app
 
 mkdir -p target/rpm-stage
+install -m 755 target/release/phosphor target/rpm-stage/phosphor
+strip --strip-unneeded target/rpm-stage/phosphor
 scdoc < docs/phosphor.1.scd | gzip -9n > target/rpm-stage/phosphor.1.gz
 
 PATH="$HOME/.cargo/bin:$PATH" cargo generate-rpm \

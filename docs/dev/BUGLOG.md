@@ -656,6 +656,34 @@ cargo run -q -p phosphor-app -- schema --json \
 
 ---
 
+## #21 — The native Wayland window disappears on AMD/RADV (fixed v4.7.3)
+
+**Symptom (Ben):** Phosphor's window "disappears for seemingly no reason" during a
+Sway session. The Xwayland workaround also crashed in winit's X11 keyboard path.
+
+**Root cause:** RADV advertised `Rgba16Unorm` before the ordinary 8-bit surface
+formats. Phosphor's non-sRGB preference selected it without checking
+`TextureFormat::required_features()`. egui then created a render pipeline that
+needed `TEXTURE_FORMAT_16BIT_NORM`, although the device did not enable that
+feature, so pipeline creation panicked and the process exited.
+
+**The law:** the non-sRGB preference applies only after the selected format's
+required features are a subset of the requested device features. If the device
+cannot render any non-sRGB choice, Phosphor selects another renderable advertised
+format. Surface-format ordering is a tested input, not an adapter assumption.
+
+**Receipts:** `surface_format_skips_unsupported_radv_rgba16` replays RADV's
+`Rgba16Unorm`-first order with no 16-bit-norm feature and selects `Bgra8Unorm`.
+`surface_format_falls_back_to_renderable_srgb` proves the compatible sRGB fallback.
+The 2026-07-27 live Sway receipt from commit `885b2da` removed the X11 bridge,
+mapped the native 984×644 window, rendered the beam, and stayed alive.
+
+```bash
+cargo test -p phosphor-app shell::tests::surface_format_
+```
+
+---
+
 ## Standing laws (older repeat families — one line each, don't relearn)
 
 - **Focus trap:** egui 0.33 `wants_keyboard_input()` ==
