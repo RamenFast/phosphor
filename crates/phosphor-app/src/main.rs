@@ -138,6 +138,23 @@ fn main() -> ExitCode {
             );
             2
         }
+        // A bare word that is not a verb and not an existing file is a
+        // typo, not a track. It used to fall through to launch_gui,
+        // which treated it as a FILE: on a desktop that steals focus
+        // with a scope window, and headless it dies in winit and exits
+        // 0. Either way an agent's typo produced anything but "exit 3,
+        // here is the usage". BUGLOG #12.
+        Some(name)
+            if !name.starts_with('-')
+                && !std::path::Path::new(name).exists() =>
+        {
+            eprintln!("phosphor: unknown command '{name}'\n");
+            print_help();
+            eprintln!(
+                "fix: run `phosphor --help`, or `phosphor schema` for the machine map"
+            );
+            3
+        }
         // GUI is the default command
         _ => launch_gui(&arguments),
     };
