@@ -74,17 +74,30 @@ pub fn run(args: &[String]) -> i32 {
         .map(String::as_str)
         .collect();
 
+    // Usage errors go through the envelope too when someone is parsing.
+    // These three printed to stderr and left stdout EMPTY, so a piped
+    // agent that typo'd a kit verb got a bare exit code and nothing to
+    // read — the one moment it most needs a machine answer.
+    let usage_error = |message: String| -> i32 {
+        if json {
+            let mut envelope = base_envelope("error");
+            envelope.insert("error".into(), json!(message));
+            envelope.insert("fix".into(), json!(USAGE.trim()));
+            envelope.insert("exit".into(), json!(3));
+            emit_json(&envelope);
+        } else {
+            eprintln!("phosphor kit: {message}\n{USAGE}");
+        }
+        3
+    };
+
     let verb = match positional.first() {
         Some(verb) => *verb,
-        None => {
-            eprintln!("{USAGE}");
-            return 3;
-        }
+        None => return usage_error("needs a verb".to_string()),
     };
     let files = &positional[1..];
     if files.is_empty() {
-        eprintln!("phosphor kit: {verb} needs a file\n{USAGE}");
-        return 3;
+        return usage_error(format!("{verb} needs a file"));
     }
 
     let apply = |file: &str| match verb {
@@ -100,7 +113,15 @@ pub fn run(args: &[String]) -> i32 {
         match apply(file) {
             Ok(code) => worst = worst.max(code),
             Err(other) => {
-                eprintln!("phosphor kit: unknown verb '{other}'\n{USAGE}");
+                if json {
+                    let mut envelope = base_envelope("error");
+                    envelope.insert("error".into(), json!(format!("unknown verb `{other}`")));
+                    envelope.insert("fix".into(), json!(USAGE.trim()));
+                    envelope.insert("exit".into(), json!(3));
+                    emit_json(&envelope);
+                } else {
+                    eprintln!("phosphor kit: unknown verb '{other}'\n{USAGE}");
+                }
                 return 3;
             }
         }

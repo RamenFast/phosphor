@@ -730,3 +730,47 @@ cargo test -p phosphor-app shell::tests::surface_format_
   5a33b59^:tests/bench/signals.py`) and regenerate the 240 s cut into
   /tmp/phosphor-bench (SHA-verified against v3-baseline.json).
   "signal unavailable" is environmental, not a perf regression.
+
+---
+
+## #22 — A typo'd verb opened the scope instead of failing (v4.7.3 → fixed v4.7.4)
+
+**Symptom (found by conformance, not by a user):** `phosphor nonsuchverb`
+did not fail. On a desktop it fell through to the FILE path and **raised
+the scope window** — an agent's typo stealing focus on Ben's screen.
+Headless it died inside winit ("neither WAYLAND_DISPLAY nor
+WAYLAND_SOCKET nor DISPLAY is set") and **exited 0**, so a script could
+not even tell that anything went wrong.
+
+**Root cause:** `main`'s match ended with `_ => launch_gui(&arguments)`.
+Every unmatched word was therefore treated as a track to open. This is
+the hole AGENT-CLI-STANDARD §4 poked at this tool ("the bare `[FILE]`
+fallback swallows typos and steals focus"), still open four releases
+later because nothing re-checked it.
+
+**The law:** a bare word that is not a verb and **is not an existing
+file** is a typo. It exits 3 with `unknown command` and the usage.
+Existing files still route to the GUI, so `phosphor track.wav` is
+untouched — the check is `Path::new(name).exists()`, not a guess about
+shape.
+
+**The receipt:** `scripts/conformance.sh` C5b asserts exit 3, that the
+message says "unknown command", that usage is shown, and that the
+output contains no winit/GUI trace. Mutation-proven: deleting the arm
+drops the suite from 13/13 to 11/13 and names `[exit-4]`,
+`[does-not-say-unknown-command]`, `[shows-no-usage]`. C5 independently
+holds the exit code at 3.
+
+**Also closed in the same pass:** `phosphor kit` with no verb, `kit`
+with a verb but no file, and `kit <unknown-verb>` all printed usage to
+stderr and left **stdout empty** — correct exit 3, nothing for a piped
+agent to parse. They now emit the error envelope with a `fix` when
+JSON is wanted. C4 covers it.
+
+**Known non-bug, so it stops being rediscovered:**
+`phosphor-render-cpu`'s `timing_noise_workloads` asserts a
+2.0 s/frame ceiling. It passes alone (~50 s) but can fail under a
+parallel `cargo test --workspace --release` on a loaded machine, where
+the CPU is contended by other test binaries. Verified both ways on
+2026-08-02 with and without the changes above. It is a load-sensitive
+performance sanity check, not a regression detector.

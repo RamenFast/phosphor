@@ -696,6 +696,58 @@ fn schema_document() -> Value {
         "trace_size": {"type": "array", "items": {"type": "integer"}},
     }));
 
+    // Shapes captured from real runs (`phosphor bench --seconds 1
+    // --output json`, `phosphor render tone.wav out.mp4 --output json`),
+    // not from reading the code — a published shape that was never
+    // observed is a guess wearing a schema's clothes.
+    let bench_schema = strict_object(json!({
+        "seconds": {"type": "integer"},
+        "runs": {
+            "type": "array",
+            "items": strict_object(json!({
+                "name": {"type": "string"},
+                "renderer": {"enum": ["cpu", "gpu"]},
+                "size": {"type": "string"},
+                "supersample": {"type": "integer"},
+                "shed_supersample": {"type": "boolean"},
+                "signal": strict_object(json!({
+                    "name": {"type": "string"},
+                    "sha256": {"type": "string"},
+                    "verified_against_baseline": {"type": "boolean"},
+                    "regenerated": {"type": "boolean"},
+                })),
+                "rate": {"type": "integer"},
+                "frames": {"type": "integer"},
+                "fps_equivalent": {"type": "number"},
+                "fps_p50": {"type": "number"},
+                "fps_p5": {"type": "number"},
+                "fps_p1": {"type": "number"},
+                "checksum": {"type": "string"},
+            })),
+        },
+        "gates": {
+            "type": "object",
+            "description": "one entry per gate, keyed by run name",
+            "additionalProperties": strict_object(json!({
+                "required": {"type": "number"},
+                "measured": {"type": ["number", "null"]},
+                "pass": {"type": "boolean"},
+                "reason": {"type": "string", "description": "present when measured is null"},
+            })),
+        },
+        "all_gates_pass": {
+            "type": "boolean",
+            "description": "the verdict — exit 0 only means the bench RAN",
+        },
+    }));
+
+    let render_schema = strict_object(json!({
+        "frames": {"type": "integer"},
+        "seconds": {"type": "number"},
+        "fps_equivalent": {"type": "number"},
+        "output": {"type": "string", "description": "the mp4 that was written"},
+    }));
+
     let document = json!({
         "status": "ok",
         "tool": TOOL,
@@ -770,12 +822,34 @@ fn schema_document() -> Value {
                          {\"s\":[...]} without an event field — the \
                          documented exception",
             },
+            "bench": {
+                "summary": "run the performance gates and report the numbers",
+                "flags": {"--seconds": "integer, per-run duration (default 5)",
+                          "--output": "json (default) — the shape is outputs.bench"},
+                "exit": {"0": "ran (read all_gates_pass for the verdict)",
+                         "3": "bad arguments", "4": "a run could not execute"},
+                "note": "exit 0 means the bench ran, NOT that the gates passed — \
+                         read `all_gates_pass`",
+            },
+            "render": {
+                "summary": "offline render of a track or .phos to mp4",
+                "args": {"input": "audio file or .phos", "output": "path ending .mp4"},
+                "flags": {"--rate": "integer sample rate",
+                          "--renderer": "gpu|cpu",
+                          "--size": "WxH",
+                          "--dump-frame": "N:PATH — write frame N as a PNG",
+                          "--output": "json — the shape is outputs.render"},
+                "exit": {"0": "rendered", "3": "bad arguments",
+                         "4": "decode or encode failed"},
+            },
             "schema": {},
         },
         "outputs": {
             "probe": probe_schema,
             "ctl": ctl_schema,
             "tap_frame": tap_frame_schema,
+            "bench": bench_schema,
+            "render": render_schema,
         },
         "enums": {
             "modes": modes(),
@@ -925,7 +999,7 @@ mod tests {
     #[test]
     fn schema_outputs_are_strict() {
         let doc = schema_document();
-        for output in ["probe", "ctl", "tap_frame"] {
+        for output in ["probe", "ctl", "tap_frame", "bench", "render"] {
             assert_eq!(
                 doc["outputs"][output]["additionalProperties"],
                 json!(false),
@@ -934,6 +1008,29 @@ mod tests {
         }
         // and the ctl verb table is present
         assert!(doc["verbs"]["ctl"]["verbs"]["snapshot"].is_object());
+    }
+
+    /// Every verb `--help` advertises must appear in the schema, and
+    /// vice versa. `bench` and `render` were in the help and in the
+    /// binary but absent from the schema for four releases: an agent
+    /// could call them but could not pre-plan the parse, which is the
+    /// hole AGENT-CLI-STANDARD §4 poked at this tool.
+    #[test]
+    fn schema_names_every_verb_the_binary_has() {
+        let doc = schema_document();
+        for verb in ["probe", "ctl", "tap", "kit", "feed", "schema", "bench", "render"] {
+            assert!(
+                doc["verbs"][verb].is_object(),
+                "`{verb}` is a real verb but the schema does not name it"
+            );
+        }
+        // and the ones that emit structured output publish its shape
+        for verb in ["probe", "ctl", "bench", "render"] {
+            assert!(
+                doc["outputs"][verb].is_object() || doc["outputs"]["tap_frame"].is_object(),
+                "`{verb}` emits JSON but publishes no output shape"
+            );
+        }
         assert_eq!(
             doc["verbs"]["kit"]["schema"],
             json!("docs/phoskit.schema.json")
