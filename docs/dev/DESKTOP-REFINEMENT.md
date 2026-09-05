@@ -19,6 +19,9 @@ Mini and fullscreen retain their existing hidden-toolbar behavior.
 - Keyboard focus remains visible. Tab moves focus and Enter activates the selected control.
 - Space belongs to the app outside text editing. It must not also click a focused button.
 - UI spacing uses palette tokens and existing typefaces. No new ornamental containers or rounded status badges.
+- At 480x240, the instrument chrome scrolls vertically and leaves a visible scope area. Seek and settings remain reachable by gestures.
+- External metadata truncates within the space after transport buttons. Full title and player identity remain available on hover.
+- Focused sliders own navigation arrows in 3D modes. Bare-scope arrows move the camera. The read-only probe exposes camera angles and distance for verification.
 
 ## Reliability requirements
 
@@ -44,6 +47,7 @@ Install the checked build with a recoverable copy of the previous installed bina
 The helper selects explicit matching IPC and Wayland sockets, uses exact window IDs, and refuses stale targets.
 Every gesture acknowledgment says `ui_verified:false` until the caller checks the application postcondition.
 Its parser must preserve literal option-like text after `--` and reject a move disguised as a click.
+Wheel input uses bounded signed detents and the same exact-target validation as pointer gestures.
 Update the computer-use skill index without bulk-syncing unrelated skills.
 
 ## Honest stopping condition

@@ -815,6 +815,9 @@ Focused widgets own navigation arrows. The bare scope keeps camera arrows. Globa
 **Checks:** native Tab then Enter toggled capture. Space toggled it once, not twice.
 Real numeric text editing survived a native resize and changed only gain to 2.5.
 Pure routing tests cover focused slider, popup, bare scope, Space, and M cases.
+Follow-up native acceptance uses Shift+Tab from the numeric Gain readout to the Gain slider in Helix.
+Left reduces gain without changing camera state. Bare-scope Right changes yaw by 0.1 radians without changing gain.
+A pointer adjustment alone does not prove keyboard focus. A keysym named `ISO_Left_Tab` does not supply the Shift modifier.
 
 ## #27 · Idle CPU restyle polls spun and stale completions ended them (2026-09-05)
 
@@ -852,3 +855,15 @@ The compositor tree verifies actual restored dimensions. A pure timing test reje
 The stronger transport suite exposed a second case: the first contradictory configure arrived after 2.136 seconds, beyond the old 1.2-second deadline.
 That path abandoned restoration without one corrective request. A first mismatch now gets a 1.2-second correction window within a five-second overall ceiling.
 Repeated mismatches cannot extend either budget. A pure regression replays the observed delay and checks both limits.
+
+## #30 · Short normal windows clipped transport below the surface (2026-09-05)
+
+**Symptom:** a 480x240 normal window showed a clipped seek row and no scope area.
+**Cause:** responsive groups increased chrome height, but the top panel had no bounded vertical viewport.
+An initial scroll-container repair inherited the panel's remembered height and trapped even a tall window at 64 content pixels.
+Its touch-drag background also added an unwanted Tab stop.
+**Law:** budget chrome from the current client height before panel allocation. Offer that budget to the scroll area, not the panel's old height.
+Let content shrink when it fits. Preserve a visible scope area when it does not. Desktop wheel and scrollbar input must not add a touch-drag focus target.
+**Checks:** `instrument_scroll_grows_after_resize_and_keeps_widget_ids` exercises 640 to 240 to 640 height in one egui context.
+Native wheel input reveals the seek axis in a 480x240 client. A real drag seeks the paused file from about 90 to 30 seconds.
+Reverse wheel input restores acquisition controls. Tall-window Tab, numeric editing, seek, popup, fullscreen, and mini checks remain in the same native suite.

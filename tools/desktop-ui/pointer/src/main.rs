@@ -22,7 +22,7 @@ delegate_noop!(State: ignore ZwlrVirtualPointerManagerV1);
 delegate_noop!(State: ignore ZwlrVirtualPointerV1);
 
 #[derive(Debug, PartialEq)]
-enum Action { Move, Click(u32), Drag(u32, u32) }
+enum Action { Move, Click(u32), Drag(u32, u32), Scroll(i32) }
 
 #[derive(Debug)]
 struct Args {
@@ -32,8 +32,8 @@ struct Args {
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
-    const USAGE: &str = "usage: desktop-ui-pointer SOCKET X Y WIDTH HEIGHT move|left|right|middle, or SOCKET X Y WIDTH HEIGHT drag X2 Y2";
-    if args.len() != 6 && args.len() != 8 { return Err(USAGE.into()); }
+    const USAGE: &str = "usage: desktop-ui-pointer SOCKET X Y WIDTH HEIGHT move|left|right|middle|drag X2 Y2|scroll STEPS";
+    if !(6..=8).contains(&args.len()) { return Err(USAGE.into()); }
     let number = |index: usize| args[index].parse::<u32>()
         .map_err(|_| "coordinates and bounds must be nonnegative 32-bit integers".to_string());
     let (x, y, width, height) = (number(1)?, number(2)?, number(3)?, number(4)?);
@@ -41,6 +41,14 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         return Err("pointer position must lie inside the output bounds".into());
     }
     let action = match args[5].as_str() {
+        "scroll" if args.len() == 7 => {
+            let steps = args[6].parse::<i32>()
+                .map_err(|_| "scroll steps must be an integer".to_string())?;
+            if steps == 0 || !(-100..=100).contains(&steps) {
+                return Err("scroll steps must be nonzero and between -100 and 100".into());
+            }
+            Action::Scroll(steps)
+        }
         "drag" if args.len() == 8 => {
             let (end_x, end_y) = (number(6)?, number(7)?);
             if end_x >= width || end_y >= height {
@@ -94,7 +102,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     pointer.frame();
     queue.roundtrip(&mut state)?;
     std::thread::sleep(Duration::from_millis(80));
-    if args.action != Action::Move {
+    if let Action::Scroll(steps) = args.action {
+        pointer.axis_source(wl_pointer::AxisSource::Wheel);
+        pointer.axis_discrete(clock.tick(), wl_pointer::Axis::VerticalScroll,
+            f64::from(steps) * 15.0, steps);
+        pointer.frame();
+        queue.roundtrip(&mut state)?;
+    } else if args.action != Action::Move {
         let button = match args.action { Action::Click(button) => button, _ => 272 };
         pointer.button(clock.tick(), button, wl_pointer::ButtonState::Pressed);
         pointer.frame();
@@ -148,6 +162,16 @@ mod tests {
         for (name, action) in [("move", Action::Move), ("left", Action::Click(272)),
             ("right", Action::Click(273)), ("middle", Action::Click(274))] {
             assert_eq!(parse(&format!("10 20 100 200 {name}")).unwrap().action, action);
+        }
+    }
+
+    #[test]
+    fn scroll_steps_are_signed_bounded_and_have_exact_arity() {
+        assert_eq!(parse("10 20 100 200 scroll -4").unwrap().action, Action::Scroll(-4));
+        assert_eq!(parse("10 20 100 200 scroll 4").unwrap().action, Action::Scroll(4));
+        for tail in ["scroll", "scroll 0", "scroll 101", "scroll -101", "scroll NaN",
+            "scroll 1.5", "scroll 4 extra", "move 4"] {
+            assert!(parse(&format!("10 20 100 200 {tail}")).is_err());
         }
     }
 

@@ -1,6 +1,6 @@
 ---
 name: desktop-ui
-description: Inspect and drive native Sway/SwayFX windows with explicit sockets, screenshots, clicks, drags, and keyboard input. Verify gestures through application state. Use private native compositors for regression tests.
+description: Inspect and drive native Sway/SwayFX windows with explicit sockets, screenshots, clicks, drags, wheel scrolling, and keyboard input. Verify gestures through application state. Use private native compositors for regression tests.
 ---
 
 # Native desktop UI control
@@ -42,13 +42,16 @@ desktop-ui inspect 5 --socket "$IPC"
 desktop-ui screenshot 5 /path/new-before.png --socket "$IPC" --wayland "$WL"
 desktop-ui click 5 34 16 left --socket "$IPC" --wayland "$WL"
 desktop-ui drag 5 20 236 276 236 --socket "$IPC" --wayland "$WL"
+desktop-ui scroll 5 250 90 6 --socket "$IPC" --wayland "$WL"
 desktop-ui key 5 Tab --socket "$IPC" --wayland "$WL"
+desktop-ui key 5 Shift+Tab --socket "$IPC" --wayland "$WL"
 desktop-ui key 5 Return --socket "$IPC" --wayland "$WL"
 desktop-ui type 5 '1.5' --socket "$IPC" --wayland "$WL"
 desktop-ui --socket "$IPC" --wayland "$WL" type 5 -- '--json'
 ```
 
 Put global flags before `--` when typing option-like text.
+Scroll steps are signed wheel detents: positive scrolls down, negative scrolls up. Each command accepts 1 through 100 detents.
 
 `IPC` and `WL` above are selected live sockets. `5` is an example, not a remembered target.
 Screenshot PNGs have scale 1 and a JSON sidecar with SHA-256 and target geometry. Existing files are not overwritten.
@@ -90,7 +93,8 @@ Pin every `ctl`/`probe` to the private control socket. Runtime-directory isolati
 Track owned PIDs and exact sockets. Stop only these. The harness can cap a background command at ten minutes, so recheck liveness before input.
 Start each private app and D-Bus launcher in a separate process group. After graceful app exit, stop that owned group.
 Stopping only the launcher can leave portal and accessibility services running. Check the private runtime for leftover processes.
-Software compositor timing is correctness evidence, not a real-GPU performance benchmark.
+Compositor timing does not measure physical display performance. The app can still use hardware GPU rendering under a software compositor.
+Check its adapter and per-process DRM engine counters before describing a measurement as software or hardware rendering.
 
 ## Traps established by investigation
 
@@ -100,6 +104,7 @@ Software compositor timing is correctness evidence, not a real-GPU performance b
 - A short-lived virtual pointer can send its click before the target binds `wl_pointer`. Motion must precede press.
 - The private Rust pointer helper keeps one connection through capability setup, motion, separate press/release frames, and delivery. Drag uses the same connection through its final release.
 - Those waits are bounded input transport timing, not proof of application readiness. A busy app can still miss a gesture.
+- `ISO_Left_Tab` alone does not press Shift. Use the explicit `Shift+Tab` command for reverse navigation.
 - A new virtual keyboard also needs time for capability binding before the first key press. The wrapper waits before sending it.
 
 - A real menu-selection check must click an item. Opening the menu alone misses focus loss, stale coordinates, and swallowed releases.

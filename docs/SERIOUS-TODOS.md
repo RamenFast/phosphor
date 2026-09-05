@@ -3,7 +3,6 @@
 These are limits from the 2026-09-05 desktop refinement, not claims of completed acceptance.
 The [validation report](dev/DESKTOP-VALIDATION.md) records completed checks.
 
-- **Native 3D arrow ownership:** unit tests cover key routing. Add an actual focused-slider versus bare-scope camera comparison in Helix.
 - **Sustained compositor stalls:** one native run delayed resize handling by 2.136 seconds. Recovery now has a bounded correction window. Instrument surface acquisition, configuration, and presentation to locate that delay. Do not infer its cause from elapsed time alone.
-- **Hardware performance:** compare idle CPU/GPU usage and frame pacing on the real desktop before claiming a throughput or power improvement. Software compositor timing is not that benchmark.
-- **External transport and short windows:** local transport passed 480-pixel width checks at 640-pixel height. External MPRIS layout and very short normal windows have not received equivalent gesture coverage.
+- **Physical-display performance:** short per-process CPU and hardware GPU samples show comparable baseline and first-milestone cost. Measure sustained physical-display pacing and power before claiming a throughput or power improvement.
+- **External transport:** bounded metadata passes actual egui geometry tests at 320/480/640/980 pixels. A live external-player command and metadata update need a native gesture receipt. Local transport now also passes real wheel and seek gestures at 480x240.

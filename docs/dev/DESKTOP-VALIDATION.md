@@ -37,7 +37,7 @@ The exact SwayFX library path is machine-specific. See [the native UI skill](../
 | Stable numeric editing | Actual click and typing set Gain to 2.5 across a 480 to 640 resize. Probe confirms 2.5 and no mini shortcut. |
 | Literal option text | Native typing of `--json` succeeds after the wrapper terminator. Parser no longer strips that text. |
 | Keyboard activation | Native Tab then Enter enables capture. Global Space disables it exactly once while a button has focus. Focus rims appear in screenshots. |
-| Arrow ownership | Unit checks reserve navigation arrows for focused widgets, but preserve bare-scope camera ownership and global shortcuts. Native 3D orbit comparison remains unverified. |
+| Arrow ownership | Native Shift+Tab focuses Gain in Helix. Left changes only gain. Bare-scope Right changes only camera yaw by 0.1 radians. Probe exposes camera state and both comparisons pass. |
 | AUTO gain | Native tone playback raises effective gain above 3 while remembered gain stays 2.5. AUTO displays the effective value. A real menu click restores manual 2.5. |
 | Seek interaction | Actual press, paced motion, and release move a paused 120-second file to approximately 30 and 90 seconds. Probe confirms both positions. |
 | Transport geometry | Native long filename screenshots and egui layout tests cover 480, 640, and 980 widths. Time-format tests cover hour and digit boundaries. |
@@ -49,7 +49,7 @@ The exact SwayFX library path is machine-specific. See [the native UI skill](../
 | X11 isolation | An actual background launch exits successfully despite invalid inherited `WAYLAND_DISPLAY` and `WAYLAND_SOCKET`. |
 | CLI errors and schema | Ten desktop integration tests cover parsing, required schema fields, real rendering, error exits, partial benchmark reports, and subprocess cleanup. Isolated conformance passes 13 of 13 checks. |
 | FFmpeg failure cleanup | The installed baseline hung beyond six seconds on encoder failure. The repaired debug binary exits 4 with actionable JSON. Tests exercise stderr backpressure and child reaping. |
-| Reusable UI control | Four pointer-helper unit tests and strict helper Clippy pass. Native tests verify click, keyboard, literal text, drag, and parser rejection. Every input receipt retains `ui_verified:false`. |
+| Reusable UI control | Five pointer-helper unit tests and strict helper Clippy pass. Native tests verify click, keyboard, Shift+Tab, literal text, drag, signed wheel input, and parser rejection. Every input receipt retains `ui_verified:false`. |
 | Desktop discovery | `desktop-ui` is on PATH and registered in Concourse. Its probe returns `ok`. The computer-use index points to the versioned skill. |
 | Desktop summon | The installed Greenhouse toggle hides and shows the private native window. Status checks confirm visibility changes, and the process ID remains unchanged. |
 
@@ -71,7 +71,7 @@ The path resolves to the station scratch archive, not the repository.
 - `installed-conformance.json`: 13 successful checks on the final installed executable.
 - `rollback/`: previous installed binary, matching published Debian package, and Concourse registry backup.
 
-Final source gates passed in Jcode task `832251bgyy`: strict workspace Clippy and the complete workspace suite, including 95 app unit tests and 10 desktop CLI tests.
+Initial milestone source gates passed in Jcode task `832251bgyy`: strict workspace Clippy and the complete workspace suite, including 95 app unit tests and 10 desktop CLI tests.
 Task `824375d7os` passed the new delayed-resize regression and the complete debug native suite.
 Task `4134022jtd` passed repeated installed acceptance and private-session teardown.
 The final process scan found no processes using the owned native runtime directories. Both owned workers stopped.
@@ -84,9 +84,10 @@ Build local packages with `PHOSPHOR_DEB_OUTPUT_DIR` set to task scratch.
 This keeps the published package, RPM, source archive, and checksums untouched.
 The package builder now gives its staging root mode 0755 instead of packaging the temporary directory's 0700 mode.
 
-Final local package: `final-package/phosphor_4.7.4_amd64.deb` under the receipt root.
-Package SHA-256: `f0561817263132abb59c31f1272dbb15b3153bf21bafca591016c5bd7cd0bc99`.
-Installed executable SHA-256: `c1154529739a67444d10cbc1af85ec8379fc91b97a3feb546c439116e739ffeb`.
+Final local package: `followup-package/phosphor_4.7.4_amd64.deb` under the receipt root.
+Package SHA-256: `7c49d5efee637a2047c9810c8785639d565b7121cb32aabe739cad5f763fc943`.
+Installed executable SHA-256: `b01dd5c8bcf25ade63cdc50ef48ccf284d5bdc18e81dfce7d3c5211a324bc93e`.
+The first milestone package remains in `final-package/` as an additional rollback point.
 
 The exact previous installed binary SHA-256 is:
 `bb5068094eb456af2211a79be0bec1e981a22d1cd4fe90acc99af5cce9eac52a`.
@@ -100,7 +101,52 @@ No Spotify purchase, account change, or playback action was performed for this p
 
 ## Limits
 
-The private compositor establishes native Wayland behavior, not real-desktop placement or hardware performance.
+The private compositor establishes native Wayland behavior, not real-desktop placement or physical-display pacing. The resource sample below measures app hardware counters only.
 Geometry recovery remains bounded at five seconds. A compositor that stalls beyond that ceiling can still reject restoration.
-External MPRIS transport layout was not redesigned. Audible Spotify playback was not part of the muted test suite.
+External MPRIS metadata now truncates within a bounded cell. Its actual egui helper passes 320/480/640/980-pixel geometry checks, but a live external-player gesture remains unverified. Audible Spotify playback was not part of the muted test suite.
 See [remaining verification work](../SERIOUS-TODOS.md).
+
+## Follow-up hardware resource sample
+
+The first installed milestone was compared with the preserved installed baseline on the same Ryzen 5 3600 and AMD RADV GPU.
+Each run used an isolated 980x640 native application on a private 2560x1440 SwayFX pixman output.
+The application used hardware rendering. Unique per-process DRM client IDs and engine counters confirmed this, independent of the software compositor.
+An eight-second idle sample followed a three-second settle. An eight-second muted 440 Hz stereo file sample followed another three-second settle.
+CPU values are percentages of one CPU core. GPU values are this process's graphics-engine busy time, not whole-device utilization.
+
+| Build and FPS setting | Idle CPU % | Playing CPU % | Playing GPU % | Playing RSS MiB | Final instantaneous FPS |
+|---|---:|---:|---:|---:|---:|
+| Preserved baseline, monitor/0 | 0.12 | 11.75 | 1.56 | 121.75 | 58.77 |
+| First milestone, monitor/0 | 0.00 | 11.99 | 1.50 | 121.71 | 58.55 |
+| Preserved baseline, 60 | 0.00 | 11.87 | 1.63 | 121.54 | 57.20 |
+| First milestone, 60 | 0.12 | 12.25 | 1.54 | 121.82 | 55.82 |
+
+All four idle graphics-engine samples were zero. Raw JSON and the measurement script are in `profile-{baseline,installed}-{0,60}/` and `measure-process.py` under the receipt root.
+These single short samples show comparable resource cost, not a demonstrated speedup. They do not establish physical-display frame pacing or power savings.
+The earlier statement that a software compositor cannot provide any hardware GPU measurement was too broad. It cannot substitute for physical-display acceptance.
+
+
+## Short-window and keyboard follow-up
+
+The first milestone was installed before a deeper height check reproduced clipped transport at 480x240.
+The follow-up adds a bounded instrument scroll viewport, read-only camera state, external metadata bounds, real wheel input, and explicit Shift+Tab support.
+
+- `native-followup/short-480x240.png` is the installed first-milestone red receipt: seek clipped and no scope area.
+- `native-scroll-a/` and `native-scroll-b/` retain failed candidates. egui's remembered panel height constrained the new scroll area and its touch-drag background consumed the first Tab.
+- `native-followup-final/` passed the expanded debug suite in task `1015541ko1`, including genuine focused-slider arrows, short-window wheel input, seek drag, reverse scrolling, and all earlier gestures.
+- `native-followup-final/short-restored.png` was inspected visually. Acquisition is visible again and the scope keeps a separate area.
+- `native-scroll-c/short-after-scroll.png` was inspected visually. The seek axis and time are visible above the scope after scrolling.
+- `instrument_scroll_grows_after_resize_and_keeps_widget_ids` passes a 640 to 240 to 640 sequence in one egui context.
+- `external_metadata_leaves_transport_inside_narrow_panels` checks long artist, title, and identity text using the actual helper. It does not claim a live MPRIS player receipt.
+- Task `125909y0e9` passed strict workspace Clippy and the full workspace suite, including 97 app unit tests and 10 CLI integration tests. Five helper tests and strict helper Clippy also passed.
+
+The computer-use and background-GUI skills now distinguish native Wayland acceptance from historical X11 recipes.
+They no longer infer software rendering from a software compositor. The native helper remains registered in Concourse with its wheel verb.
+
+The expanded CPU suite passed in `native-followup-cpu/` before its intentional inspection hold.
+At 480x240, one wheel detent exposed the settings gear. A real click opened the Settings panel, confirmed visually in `short-settings-open.png`.
+
+Task `444826y5e4` built and installed the follow-up package, verified its exact payload hash, passed 13 CLI conformance checks, and passed both Concourse node probes.
+The installed native suite passed all expanded gestures and the existing desktop hide/summon integration in `native-followup-installed/`.
+Its `short-settings-open.png` and `short-after-scroll.png` were inspected visually: settings opens, seek remains readable, and the scope keeps its own area.
+The final scan found no processes using this task's owned native runtime directories.

@@ -192,6 +192,53 @@ for ((i=0;i<80;i++)); do
 done
 ((geometry_ok)) || { echo 'FAIL mini restore did not recover actual 480x640 client geometry' >&2; exit 4; }
 echo 'PASS native mini restores actual client geometry' | tee -a "$OUT/checks.log"
+# Focused slider arrows and bare-scope camera arrows have separate owners.
+ctl mode helix >/dev/null
+ui click "$ID" 400 400 >/dev/null
+ui key "$ID" Right >/dev/null
+probe > "$OUT/camera-bare-before.json"
+ui key "$ID" Right >/dev/null
+probe > "$OUT/camera-bare-after.json"
+jq -se '((.[1].camera.yaw - .[0].camera.yaw) - 0.1 | fabs) < 0.0001
+    and .[0].gain == .[1].gain' "$OUT"/camera-bare-{before,after}.json >/dev/null
+ui click "$ID" 190 102 >/dev/null
+ui key "$ID" Shift+Tab >/dev/null
+probe > "$OUT/camera-slider-before.json"
+ui key "$ID" Left >/dev/null
+probe > "$OUT/camera-slider-after.json"
+jq -se '.[0].camera == .[1].camera and .[1].gain.setting < .[0].gain.setting' \
+    "$OUT"/camera-slider-{before,after}.json >/dev/null
+ui screenshot "$ID" "$OUT/arrow-focus.png" >/dev/null
+echo 'PASS focused Gain arrow changes gain only, bare-scope arrow changes camera only' | tee -a "$OUT/checks.log"
+ctl gain 2.5 >/dev/null
+ctl mode xy >/dev/null
+# A short normal window reserves scope space and exposes seek through a real wheel.
+swaymsg -s "$IPC" "[con_id=$ID] resize set width 484 px height 244 px" >/dev/null
+sleep 0.3
+ui screenshot "$ID" "$OUT/short-before-scroll.png" >/dev/null
+for steps in 0 101 -101 NaN 1.5; do
+    set +e
+    ui scroll "$ID" 250 90 "$steps" > "$OUT/reject-scroll-$steps.json"; code=$?
+    set -e
+    [[ "$code" == 3 ]]
+done
+ui scroll "$ID" 250 90 8 > "$OUT/scroll-down.json"
+sleep 0.4
+ui screenshot "$ID" "$OUT/short-after-scroll.png" >/dev/null
+ui drag "$ID" 276 108 104 108 >/dev/null
+expect '.player.position_seconds > 26 and .player.position_seconds < 34 and .player.paused'
+ui scroll "$ID" 250 90 -8 > "$OUT/scroll-up.json"
+sleep 0.4
+ui screenshot "$ID" "$OUT/short-restored.png" >/dev/null
+ui scroll "$ID" 250 90 1 >/dev/null
+sleep 0.4
+ui click "$ID" 444 96 >/dev/null
+ui screenshot "$ID" "$OUT/short-settings-open.png" >/dev/null
+ui click "$ID" 444 96 >/dev/null
+ui scroll "$ID" 250 90 -8 >/dev/null
+swaymsg -s "$IPC" "[con_id=$ID] resize set width 484 px height 644 px" >/dev/null
+sleep 0.3
+echo 'PASS real wheel reveals short-window seek, real drag seeks, reverse wheel restores acquisition' | tee -a "$OUT/checks.log"
 if [[ -n "${PHOSPHOR_TEST_DESKTOP_TOGGLE:-}" ]]; then
     before_toggle_pid="$(probe | jq -r '.pid')"
     toggle() {

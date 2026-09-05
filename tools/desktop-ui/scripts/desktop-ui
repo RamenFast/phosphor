@@ -24,10 +24,10 @@ verb="${1:-schema}"
 (($# == 0)) || shift
 if [[ "$verb" == schema || "$verb" == help ]]; then
     (($# == 0)) || fail 3 'Unexpected arguments' 'Use desktop-ui schema.'
-    emit '{"status":"ok","always_json":true,"verbs":{"check":"--socket IPC --wayland WAYLAND","windows":"--socket IPC","inspect":"ID --socket IPC","screenshot":"ID NEW.png --socket IPC --wayland WAYLAND","click":"ID X Y [left|right|middle] --socket IPC --wayland WAYLAND","move":"ID X Y --socket IPC --wayland WAYLAND","drag":"ID X1 Y1 X2 Y2 --socket IPC --wayland WAYLAND","key":"ID KEY --socket IPC --wayland WAYLAND","type":"ID TEXT --socket IPC --wayland WAYLAND"},"coordinates":"logical client pixels, relative to window content","exit":{"0":"completed, input requires app-state verification","2":"unavailable","3":"bad arguments","4":"runtime failure"},"input_receipt":{"delivered":"protocol completed","ui_verified":"always false, verify the application separately"}}'
+    emit '{"status":"ok","always_json":true,"verbs":{"check":"--socket IPC --wayland WAYLAND","windows":"--socket IPC","inspect":"ID --socket IPC","screenshot":"ID NEW.png --socket IPC --wayland WAYLAND","click":"ID X Y [left|right|middle] --socket IPC --wayland WAYLAND","move":"ID X Y --socket IPC --wayland WAYLAND","drag":"ID X1 Y1 X2 Y2 --socket IPC --wayland WAYLAND","scroll":"ID X Y STEPS (-100..100, nonzero) --socket IPC --wayland WAYLAND","key":"ID KEY (XKB name or Shift+Tab) --socket IPC --wayland WAYLAND","type":"ID TEXT --socket IPC --wayland WAYLAND"},"coordinates":"logical client pixels, relative to window content","exit":{"0":"completed, input requires app-state verification","2":"unavailable","3":"bad arguments","4":"runtime failure"},"input_receipt":{"delivered":"protocol completed","ui_verified":"always false, verify the application separately"}}'
     exit 0
 fi
-case "$verb" in check|windows|inspect|screenshot|click|move|drag|key|type) ;; *) fail 3 "Unknown verb: $verb" 'Use desktop-ui schema.' ;; esac
+case "$verb" in check|windows|inspect|screenshot|click|move|drag|scroll|key|type) ;; *) fail 3 "Unknown verb: $verb" 'Use desktop-ui schema.' ;; esac
 for tool in swaymsg timeout; do command -v "$tool" >/dev/null || fail 2 "$tool unavailable" "Install $tool."; done
 [[ -S "$SOCKET" ]] || fail 2 'Explicit Sway IPC socket unavailable' 'Pass --socket with a live Sway IPC socket path.'
 ipc() {
@@ -89,9 +89,13 @@ if [[ "$verb" == screenshot ]]; then
     exit 0
 fi
 case "$verb" in
-    move|click|drag)
+    move|click|drag|scroll)
         expected=2; [[ "$verb" != click ]] || expected=3
-        if [[ "$verb" == drag ]]; then
+        if [[ "$verb" == scroll ]]; then
+            (($# == 3)) || fail 3 'scroll needs ID X Y STEPS' 'Use positive steps for down, negative steps for up.'
+            [[ "$3" =~ ^-?[1-9][0-9]{0,2}$ ]] || fail 3 'Scroll steps must be a nonzero integer' 'Use steps between -100 and 100.'
+            (( $3 >= -100 && $3 <= 100 )) || fail 3 'Scroll steps exceed the limit' 'Use steps between -100 and 100.'
+        elif [[ "$verb" == drag ]]; then
             (($# == 4)) || fail 3 'drag needs ID X1 Y1 X2 Y2' 'Use desktop-ui schema.'
         else
             (($# == 2 || ($# == expected && expected == 3))) || fail 3 "$verb needs ID X Y and an optional click button" 'Use desktop-ui schema.'
@@ -105,7 +109,7 @@ case "$verb" in
         fi
         ((lx < width && ly < height && lx2 < width && ly2 < height)) || fail 3 'Coordinates lie outside the selected window' 'Capture a new screenshot and choose interior endpoints.'
         button="${3:-left}"; [[ "$verb" != move ]] || button=move
-        [[ "$verb" != drag ]] || button=left
+        [[ "$verb" != drag && "$verb" != scroll ]] || button=left
         [[ "$verb" != click || "$button" != move ]] || fail 3 'click requires a mouse button' 'Use left, right, or middle.'
         case "$button" in left|right|middle|move) ;; *) fail 3 'Unknown pointer button' 'Use left, right, or middle.' ;; esac
         outputs="$(ipc -t get_outputs)"
@@ -125,7 +129,13 @@ original="$(jq -c '{rect,window_rect}' <<<"$node")"
 case "$verb" in
     click|move) timeout 8 "$ROOT/pointer/target/release/desktop-ui-pointer" "$WAYLAND" "$px" "$py" "$ow" "$oh" "$button" || fail 4 'Native pointer action failed' 'Check the virtual-pointer protocol and selected output geometry.' ;;
     drag) timeout 8 "$ROOT/pointer/target/release/desktop-ui-pointer" "$WAYLAND" "$px" "$py" "$ow" "$oh" drag "$px2" "$py2" || fail 4 'Native pointer drag failed' 'Check the virtual-pointer protocol and both endpoint coordinates.' ;;
-    key) timeout 8 wtype -s 200 -P "$1" -s 80 -p "$1" -s 120 || fail 4 'Key input failed' 'Use an XKB key name such as Tab, Return, F11, or Escape.' ;;
+    scroll) timeout 8 "$ROOT/pointer/target/release/desktop-ui-pointer" "$WAYLAND" "$px" "$py" "$ow" "$oh" scroll "$3" || fail 4 'Native scroll failed' 'Check the virtual-pointer protocol and target coordinates.' ;;
+    key)
+        if [[ "$1" == Shift+Tab ]]; then
+            timeout 8 wtype -s 200 -M shift -P Tab -s 80 -p Tab -m shift -s 120
+        else
+            timeout 8 wtype -s 200 -P "$1" -s 80 -p "$1" -s 120
+        fi || fail 4 'Key input failed' 'Use Shift+Tab or an XKB key name such as Tab, Return, F11, or Escape.' ;;
     type) timeout 8 wtype -s 200 -- "$1" || fail 4 'Text input failed' 'Check virtual-keyboard support and the focused text field.' ;;
 esac
 emit "$(jq -cn --arg action "$verb" --argjson id "$id" '{status:"ok",action:$action,id:$id,delivered:true,ui_verified:false,fix:"Inspect application state and capture the rendered result before claiming the gesture succeeded."}')"

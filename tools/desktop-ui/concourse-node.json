@@ -17,5 +17,5 @@
     "path": "~/Dev/ClaudeWorkspace/phosphor/tools/desktop-ui/SKILL.md"
   },
   "signpost": "~/Dev/ClaudeWorkspace/phosphor/tools/desktop-ui/SKILL.md",
-  "verbs": ["schema", "check", "windows", "inspect", "screenshot", "click", "move", "drag", "key", "type"]
+  "verbs": ["schema", "check", "windows", "inspect", "screenshot", "click", "move", "drag", "scroll", "key", "type"]
 }

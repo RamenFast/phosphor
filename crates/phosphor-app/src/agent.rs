@@ -596,6 +596,11 @@ fn schema_document() -> Value {
             "effective": {"type": "number"},
             "auto": {"type": "boolean"},
         })),
+        "camera": strict_object(json!({
+            "yaw": {"type": "number", "description": "Horizontal camera angle in radians"},
+            "pitch": {"type": "number", "description": "Vertical camera angle in radians"},
+            "dolly": {"type": "number", "description": "Camera distance"},
+        })),
         "kit": strict_object(json!({
             "enabled": {"type": "boolean"},
             "path": {"type": ["string", "null"]},

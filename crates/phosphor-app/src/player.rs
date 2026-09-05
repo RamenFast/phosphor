@@ -60,6 +60,20 @@ fn transport_filename(ui: &mut egui::Ui, filename: &str) -> egui::Response {
         egui::Label::new(filename).truncate()).on_hover_text(filename)
 }
 
+fn external_metadata(ui: &mut egui::Ui, title: &str, identity: &str,
+                     muted: egui::Color32) {
+    let width = ui.available_width().floor().max(1.0);
+    ui.allocate_ui_with_layout(egui::vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min), |ui| {
+            if !title.is_empty() {
+                ui.add(egui::Label::new(title).truncate()).on_hover_text(title);
+            }
+            ui.add(egui::Label::new(egui::RichText::new(format!("via {identity}"))
+                .small().color(muted)).truncate()).on_hover_text(format!(
+                    "The beam is scoping {identity}, so the transport drives it (MPRIS)"));
+        });
+}
+
 fn transport_seek(ui: &mut egui::Ui, shown: &mut f64, duration: f64) -> egui::Response {
     ui.push_id("local-seek", |ui| {
         ui.horizontal(|ui| {
@@ -498,15 +512,7 @@ impl Shell {
                 (Some(title), None) => title.clone(),
                 _ => String::new(),
             };
-            if !what.is_empty() {
-                ui.label(what);
-            }
-            ui.label(egui::RichText::new(
-                format!("via {}", player.identity))
-                .small().color(self.active_palette.muted))
-                .on_hover_text(
-                    "The beam is scoping this player, so the \
-                     transport drives it (MPRIS)");
+            external_metadata(ui, &what, &player.identity, self.active_palette.muted);
         });
     }
 
@@ -651,6 +657,30 @@ fn pseudo_random(bound: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_metadata_leaves_transport_inside_narrow_panels() {
+        for width in [320.0, 480.0, 640.0, 980.0] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
+                    egui::vec2(width, 240.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bounds = ui.max_rect();
+                    ui.horizontal(|ui| {
+                        for _ in 0..3 { let _ = ui.button("Play"); }
+                        external_metadata(ui, &"long artist and title ".repeat(30),
+                            &"long player identity ".repeat(20), egui::Color32::GRAY);
+                    });
+                    assert!(ui.min_rect().right() <= bounds.right() + 0.1,
+                        "external metadata expanded past the panel at {width}px: {:?} vs {:?}", ui.min_rect(), bounds);
+                });
+            });
+        }
+    }
 
     fn transport_layout(width: f32, shown: f64) -> (egui::Rect, egui::Id) {
         let ctx = egui::Context::default();

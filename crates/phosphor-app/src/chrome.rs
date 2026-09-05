@@ -2176,6 +2176,22 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
     changed
 }
 
+/// Keep short-window chrome scrollable without trapping the panel at its old height.
+pub(crate) fn instrument_scroll<R>(ui: &mut egui::Ui, height: f32,
+                                   contents: impl FnOnce(&mut egui::Ui) -> R)
+                                   -> egui::scroll_area::ScrollAreaOutput<R> {
+    ui.set_max_height(height);
+    let mut clip = ui.clip_rect();
+    clip.max.y = (ui.max_rect().top() + height).min(ui.ctx().content_rect().bottom());
+    ui.set_clip_rect(clip);
+    egui::ScrollArea::vertical().id_salt("instrument-scroll")
+        .max_height(height)
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: false, ..Default::default()
+        })
+        .auto_shrink([false, true]).show(ui, contents)
+}
+
 /// A fixed allocation makes wrapping move the whole group, not individual widgets.
 fn control_group<R>(ui: &mut egui::Ui, id: &str, width: f32,
                     contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -2197,6 +2213,41 @@ fn bounded_combo<R>(ui: &mut egui::Ui, id: &str, width: f32, selected: &str,
 
 #[cfg(test)]
 mod layout_tests {
+    #[test]
+    fn instrument_scroll_grows_after_resize_and_keeps_widget_ids() {
+        let ctx = egui::Context::default();
+        let mut ids = Vec::new();
+        for height in [640.0, 240.0, 640.0] {
+            let mut current = Vec::new();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
+                    egui::vec2(480.0, height))),
+                ..Default::default()
+            }, |ctx| {
+                let budget = (height - 112.0).max(64.0);
+                let panel = egui::TopBottomPanel::top("instrument-test")
+                    .frame(egui::Frame::NONE.inner_margin(8.0))
+                    .show(ctx, |ui| super::instrument_scroll(ui, budget, |ui| {
+                        for name in ["Live", "Source", "Gain", "Beam", "Seek", "Settings"] {
+                            let r = ui.add_sized([200.0, 32.0], egui::Button::new(name));
+                            current.push(r.id);
+                        }
+                    }));
+                assert!(panel.response.rect.height() <= height - 90.0);
+                let scroll = panel.inner;
+                if height > 300.0 {
+                    assert!(scroll.inner_rect.height() >= scroll.content_size.y,
+                        "remembered panel height clipped the restored controls");
+                } else {
+                    assert!(scroll.content_size.y > scroll.inner_rect.height(),
+                        "short chrome should scroll, not hide the scope");
+                }
+            });
+            if ids.is_empty() { ids = current; }
+            else { assert_eq!(ids, current); }
+        }
+    }
+
     #[test]
     fn long_source_keeps_refresh_and_status_inside_its_cell() {
         let ctx = egui::Context::default();

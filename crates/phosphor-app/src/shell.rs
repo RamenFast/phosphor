@@ -1745,6 +1745,11 @@ impl Shell {
                 effective: self.effective_gain,
                 auto: self.settings.auto_gain,
             },
+            camera: crate::control::CameraStatus {
+                yaw: self.camera_yaw,
+                pitch: self.camera_pitch,
+                dolly: self.camera_dolly,
+            },
             kit: crate::control::KitStatus {
                 enabled: self.settings.kit_enabled,
                 path: self.settings.kit_path.clone(),
@@ -3265,12 +3270,14 @@ impl Shell {
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
+                let chrome_height = (ctx.content_rect().height() - 112.0).max(64.0);
                 egui::TopBottomPanel::top("toolbar")
                     .frame(egui::Frame::NONE
                         .fill(self.active_palette.surface)
                         .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 })
                         .stroke(egui::Stroke::new(1.0, self.active_palette.line)))
                     .show(ctx, |ui| {
+                    crate::chrome::instrument_scroll(ui, chrome_height, |ui| {
                     self.ui_toolbar(ui);
                     self.ui_sliders(ui);
                     self.ui_transport(ui);
@@ -3282,6 +3289,7 @@ impl Shell {
                     ui.add(egui::Label::new(egui::RichText::new(status)
                         .small().color(self.active_palette.muted)).truncate())
                         .on_hover_text(&self.status_line);
+                    });
                 });
                 self.ui_settings_panel(ctx);
             }

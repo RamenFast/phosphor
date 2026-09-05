@@ -7,8 +7,11 @@ This is not a new public release. Published package assets remain untouched.
 
 The changes cover responsive instrument controls, local transport seeking, effective AUTO readouts, visible keyboard focus,
 native popup compatibility, paced CPU restyles, CLI subprocess cleanup, and bounded native mini restoration.
-The new `desktop-ui` skill and PATH helper provide scoped screenshots and actual Wayland pointer, drag, and keyboard input.
+The follow-up keeps a visible scope at 480x240 while chrome scrolls, bounds external metadata, and exposes read-only camera state.
+Actual Shift+Tab and arrow gestures prove separate camera and slider ownership.
+The new `desktop-ui` skill and PATH helper provide scoped screenshots and actual Wayland pointer, drag, wheel, and keyboard input.
 Concourse discovers the helper. The computer-use skill links to it and records the standing Spotify permission.
+Short hardware-counter samples show comparable baseline and milestone resource cost, not a demonstrated speedup.
 
 Read [the validation report](docs/dev/DESKTOP-VALIDATION.md) for checks, installed hashes, rollback, and limits.
 [Remaining verification](docs/SERIOUS-TODOS.md) distinguishes unit coverage from missing native or hardware checks.
