@@ -49,4 +49,7 @@ Rules:
 - 2026-09-05 [ask] Use deeper control and inspection of the desktop UI during this improvement work.
 - 2026-09-05 [ask] Improve or create a computer-use skill for that deeper UI control.
 - 2x 2026-09-05 [ask] Spend time investigating available UI-control mechanisms and continue autonomously. Ben confirmed proceeding after the pause.
+- 2026-09-05 [ask] Compress this project's agent context without information loss. Exclude Nexus's home and exclusive files.
 - 2026-09-05 [ask] Save this standing rule: agents may always launch and use Ben's Spotify through Thorium or the desktop app without separate launch/use approval.
+- 2026-09-05 [claim] Ben approves the completed desktop improvement work.
+- 2026-09-05 [ask] Merge all completed work into the repository's main branch.
