@@ -867,3 +867,18 @@ Let content shrink when it fits. Preserve a visible scope area when it does not.
 **Checks:** `instrument_scroll_grows_after_resize_and_keeps_widget_ids` exercises 640 to 240 to 640 height in one egui context.
 Native wheel input reveals the seek axis in a 480x240 client. A real drag seeks the paused file from about 90 to 30 seconds.
 Reverse wheel input restores acquisition controls. Tall-window Tab, numeric editing, seek, popup, fullscreen, and mini checks remain in the same native suite.
+
+
+## #31 · Pausing an external player removed its resume controls (2026-09-05)
+
+**Symptom:** with an empty local deck and whole-output capture, clicking Pause stopped VLC but removed Phosphor's transport row.
+A second click at the old Play position could not resume the external player.
+**Cause:** whole-output selection accepted only players whose MPRIS status was Playing. Transport reused that audible-only overlay selector.
+**Law:** transport remembers the last linked bus and retains it while Paused or Stopped. A currently Playing player takes priority.
+Do not choose an arbitrary idle player when the remembered bus disappears. An explicit app key and a loaded local deck keep their existing ownership.
+The now-playing overlay remains audible-only. The remembered bus is session state, not a saved setting.
+**Checks:** native VLC on a private D-Bus session with dummy audio reproduces the disappearing row in the installed baseline.
+The repaired native buttons pause, resume, advance, and return tracks. Real MPRIS metadata confirms both track changes.
+Play also recovers a stopped VLC. A loaded local file resumes through its own button without pausing VLC.
+Pure tests cover paused/stopped retention, disappeared buses, unrelated paused players, explicit app keys, playing-player priority, and local ownership.
+`tests/receipts/native-external.sh` retains the real-player regression and shares isolated startup/cleanup with the existing desktop suite.

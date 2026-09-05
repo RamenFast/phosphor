@@ -332,11 +332,9 @@ impl Shell {
         }
     }
 
-    /// The transport row (§4.2) follows THE BEAM: while capture scopes
-    /// a linked player, its controls drive that player — even if a
-    /// local track sits loaded-and-paused underneath (Ben's patch:
-    /// "intelligently recognize what is playing"). The built-in row
-    /// renders when the player session owns the beam.
+    /// The loaded local track owns the transport, even while capture
+    /// scopes an external player (BUGLOG #17). On an empty deck, the
+    /// linked external player remains resumable after pause (#31).
     pub(crate) fn ui_transport(&mut self, ui: &mut egui::Ui) {
         // the loaded track owns the deck; the beam's player gets the
         // controls only when nothing is loaded (BUGLOG #17)

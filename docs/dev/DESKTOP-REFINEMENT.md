@@ -31,6 +31,8 @@ Mini and fullscreen retain their existing hidden-toolbar behavior.
 - Idle CPU restyle polling is paced. Unknown monitor refresh means 60 Hz, not unlimited work.
 - Background X11 launch removes both inherited Wayland routes.
 - CLI failures produce actionable envelopes and bounded subprocess cleanup.
+- Whole-output transport retains its last linked external player while paused or stopped. A currently playing player still takes priority.
+- An unrelated paused player never inherits those controls. Loaded local audio keeps transport ownership, and the overlay follows audible players only.
 
 ## Checks
 

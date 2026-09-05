@@ -19,6 +19,7 @@ scripts/conformance.sh target/release/phosphor --json
 cargo test --locked --manifest-path tools/desktop-ui/pointer/Cargo.toml
 cargo clippy --locked --manifest-path tools/desktop-ui/pointer/Cargo.toml --all-targets -- -D warnings
 tests/receipts/native-desktop.sh target/release/phosphor /path/to/new/task-scratch/native
+tests/receipts/native-external.sh target/release/phosphor /path/to/new/task-scratch/external
 PHOSPHOR_TEST_RENDERER=cairo tests/receipts/native-desktop.sh target/release/phosphor /path/to/new/task-scratch/cpu
 PHOSPHOR_TEST_DESKTOP_TOGGLE="$HOME/.local/bin/phosphor-toggle" tests/receipts/native-desktop.sh /usr/bin/phosphor /path/to/new/task-scratch/installed
 ```
@@ -103,7 +104,7 @@ No Spotify purchase, account change, or playback action was performed for this p
 
 The private compositor establishes native Wayland behavior, not real-desktop placement or physical-display pacing. The resource sample below measures app hardware counters only.
 Geometry recovery remains bounded at five seconds. A compositor that stalls beyond that ceiling can still reject restoration.
-External MPRIS metadata now truncates within a bounded cell. Its actual egui helper passes 320/480/640/980-pixel geometry checks, but a live external-player gesture remains unverified. Audible Spotify playback was not part of the muted test suite.
+External MPRIS metadata passes both egui geometry checks and native VLC gestures at 480/640/980 pixels. The real-player test uses dummy audio on a private D-Bus session. Spotify-specific behavior and audible playback are not claimed.
 See [remaining verification work](../SERIOUS-TODOS.md).
 
 ## Follow-up hardware resource sample
@@ -150,3 +151,35 @@ Task `444826y5e4` built and installed the follow-up package, verified its exact 
 The installed native suite passed all expanded gestures and the existing desktop hide/summon integration in `native-followup-installed/`.
 Its `short-settings-open.png` and `short-after-scroll.png` were inspected visually: settings opens, seek remains readable, and the scope keeps its own area.
 The final scan found no processes using this task's owned native runtime directories.
+
+
+## External-player follow-up
+
+A real VLC session exposed BUGLOG #31: whole-output Pause removed the entire transport row, leaving no resume button.
+The installed baseline reproduces this in `native-external-resume/external-paused.png`. The image was inspected and VLC remained Paused after a second click.
+The repair retains the last linked bus while paused or stopped. It does not choose unrelated idle players, override a loaded local deck, or change overlay ownership.
+
+`tests/receipts/native-external.sh` uses the installed VLC MPRIS implementation, not a protocol stub.
+It disables network metadata and uses dummy audio, with both applications on a private D-Bus session and native compositor.
+Common startup and owned process-group cleanup live in `tests/receipts/native-session.sh`, shared with the normal desktop suite.
+
+Task `100659q7xo` passed actual pause/resume, next/previous metadata updates, stopped-player recovery, and local ownership.
+In `native-external-fixed/`, the paused transport and updated next-track images were inspected visually.
+The pure ownership regression covers retained paused/stopped buses, an absent bus, unrelated paused players, explicit app matches, playing-player priority, and a loaded local deck.
+
+The retained external suite fails against the old installed binary at resume, then passes with the repair.
+Task `449684bkoq` also passes the real-player suite on the CPU renderer in `native-external-cpu/`.
+Task `872625ksi2` passes final strict workspace Clippy, the full workspace test suite, and 13 of 13 installed CLI conformance checks.
+The app suite contains 98 unit tests. This does not replace the native gesture receipts.
+
+Task `855006evpm` installs the final 4.7.4 package and verifies the installed executable against its exact package payload hash.
+Both installed native suites pass in `native-external-installed/` and `native-desktop-external-installed/`.
+The installed paused transport screenshot was inspected at 480 pixels: Play, Previous, Next, metadata, and player identity remain visible.
+The old local package remains in `followup-package/phosphor_4.7.4_amd64.deb` under the receipt root.
+Rollback is `sudoplz sudo dpkg -i "$HOME/.jcode/scratch/phosphor-desktop-20260905/followup-package/phosphor_4.7.4_amd64.deb"`.
+The current desktop session was not restarted. Fresh isolated launches verified the installed executable without touching Ben's live scope.
+
+Task `01210568w6` passes the installed desktop suite with actual hide/summon in `native-desktop-external-toggle/`.
+The same private process survives both actions. Its 480x240 settings screenshot was inspected: the panel opens and a separate scope area remains visible.
+An orphaned dummy-audio VLC from the earlier red receipt was identified by its exact test HOME, runtime, and session group, then terminated.
+The final `/proc` environment scan found no processes in any recorded owned native-test runtime.

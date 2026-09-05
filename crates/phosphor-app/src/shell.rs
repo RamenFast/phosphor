@@ -547,6 +547,7 @@ pub struct Shell {
     /// external now-playing signature (title|artist of the linked
     /// player) — flashes the corner overlay on change (v3 watcher law)
     last_external_signature: Option<String>,
+    last_external_transport_bus: Option<String>,
     cursor_position: (f64, f64),
     /// pointer over the scope widget last frame (egui occlusion-aware:
     /// false under chrome, panels, or floating dialogs) — the wheel
@@ -730,6 +731,7 @@ impl Shell {
             context_menu_open: false,
             close_menu_request: false,
             last_external_signature: None,
+            last_external_transport_bus: None,
             cursor_position: (0.0, 0.0),
             scope_hovered: false,
             forced_cursor: None,
@@ -2560,7 +2562,8 @@ impl Shell {
         let players = client.players.lock().unwrap();
         let app_key = self.beam_app_key()?;
         crate::mpris_client::transport_player(
-            &players, app_key, self.player.playing.is_some())
+            &players, app_key, self.player.playing.is_some(),
+            self.last_external_transport_bus.as_deref())
     }
 
     /// The beam's MPRIS lookup key. Outer None = the beam scopes no
@@ -2809,6 +2812,7 @@ impl Shell {
         // linked player's track changes (the v3 watcher law — Ben:
         // "name of song didn't show when the spotify song changed") ----
         if let Some(external) = self.linked_external_player() {
+            self.last_external_transport_bus = Some(external.bus_name);
             let signature = external.title.as_deref().map(|title| {
                 format!("{title}|{}",
                         external.artist.as_deref().unwrap_or(""))
