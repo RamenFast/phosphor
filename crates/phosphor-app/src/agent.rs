@@ -12,82 +12,17 @@
 //! control.rs); the wire protocol on `$XDG_RUNTIME_DIR/phosphor/
 //! ctl.sock` is frozen — see the ops handled below.
 
-use std::io::{BufRead, BufReader, IsTerminal, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::protocol::{CtlRequest, end_event};
 
-const TOOL: &str = "phosphor";
-
-fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
-/// RFC3339 timestamp via the `date -Is` subprocess idiom (mirrors
-/// exports::timestamp), with an epoch-seconds fallback so the envelope
-/// always has a `ts` even if `date` is missing.
-fn now() -> String {
-    let output = std::process::Command::new("date")
-        .arg("-Is")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    if output.is_empty() {
-        format!(
-            "{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-        )
-    } else {
-        output
-    }
-}
-
-/// JSON when `--json` is passed OR stdout is not a TTY (isatty switch).
-fn wants_json(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--json") || !std::io::stdout().is_terminal()
-}
-
-// ---------------------------------------------------------------------------
-// Envelope builders (unit-tested)
-// ---------------------------------------------------------------------------
-
-fn base_envelope(status: &str) -> Map<String, Value> {
-    let mut map = Map::new();
-    map.insert("status".into(), json!(status));
-    map.insert("tool".into(), json!(TOOL));
-    map.insert("version".into(), json!(version()));
-    map.insert("ts".into(), json!(now()));
-    map
-}
-
-fn ok_envelope() -> Map<String, Value> {
-    base_envelope("ok")
-}
-
-/// An error envelope. An error without a `fix` is a bug (convention),
-/// so both are required by the signature.
-fn error_envelope(error: &str, fix: &str) -> Map<String, Value> {
-    let mut map = base_envelope("error");
-    map.insert("error".into(), json!(error));
-    map.insert("fix".into(), json!(fix));
-    map
-}
-
-/// Emit exactly one JSON object on stdout (pure — no diagnostics here).
-fn emit_json(map: &Map<String, Value>) {
-    if let Ok(text) = serde_json::to_string(&Value::Object(map.clone())) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{text}");
-    }
-}
+use crate::envelope::{TOOL, version, now, wants_json, ok_envelope,
+                      error_envelope, emit_json, fail};
 
 // ---------------------------------------------------------------------------
 // Socket discovery + request helpers
@@ -246,8 +181,29 @@ pub fn forward_to_running_instance(play_path: Option<&str>) -> Option<i32> {
 // probe
 // ---------------------------------------------------------------------------
 
+fn validate_live_args(args: &[String], probe: bool) -> Result<(), String> {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => {}
+            "--socket" | "--at" if arg == "--socket" || probe => {
+                if !args.next().is_some_and(|value|
+                    !value.is_empty() && !value.starts_with('-')) {
+                    return Err(format!("{arg} requires a value"));
+                }
+            }
+            _ => return Err(format!("unknown argument: {arg}")),
+        }
+    }
+    Ok(())
+}
+
 pub fn run_probe(args: &[String]) -> i32 {
     let json = wants_json(args);
+    if let Err(error) = validate_live_args(args, true) {
+        return fail(json, 3, &error,
+            "usage: phosphor probe [--json] [--socket PATH] [--at TIME]");
+    }
 
     // Offline probe is designed but not built — say so honestly.
     if args.iter().any(|a| a == "--at") {
@@ -526,7 +482,10 @@ fn print_ctl_confirmation(verb: &str, rest: &[&str], reply: &Value) {
 
 pub fn run_tap(args: &[String]) -> i32 {
     // Streams are JSON by nature; `--json` is accepted but changes nothing.
-    let _ = wants_json(args);
+    if let Err(error) = validate_live_args(args, false) {
+        return fail(true, 3, &error,
+            "usage: phosphor tap [--json] [--socket PATH]");
+    }
 
     let stream = match connect_to(socket_override(args)) {
         Ok(stream) => stream,
@@ -696,11 +655,29 @@ fn schema_document() -> Value {
         "trace_size": {"type": "array", "items": {"type": "integer"}},
     }));
 
-    // Shapes captured from real runs (`phosphor bench --seconds 1
-    // --output json`, `phosphor render tone.wav out.mp4 --output json`),
-    // not from reading the code — a published shape that was never
-    // observed is a guess wearing a schema's clothes.
-    let bench_schema = strict_object(json!({
+    let envelope_schema = |properties: Value| {
+        let mut fields = json!({
+            "status": {"enum": ["ok", "error"]},
+            "tool": {"const": TOOL},
+            "version": {"type": "string"},
+            "ts": {"type": "string"},
+            "error": {"type": "string"},
+            "fix": {"type": "string"},
+        }).as_object().expect("schema fields").clone();
+        fields.extend(properties.as_object().expect("schema fields").clone());
+        let mut schema = strict_object(Value::Object(fields));
+        schema["required"] = json!(["status", "tool", "version", "ts"]);
+        schema["if"] = json!({"properties": {"status": {"const": "error"}}});
+        schema["then"] = json!({"required": ["error", "fix"]});
+        schema["else"] = json!({"required": properties.as_object().expect("schema fields")
+            .keys().collect::<Vec<_>>()});
+        schema
+    };
+    let bench_schema = envelope_schema(json!({
+        "errors": {"type": "array", "items": strict_object(json!({
+            "name": {"type": "string"},
+            "error": {"type": "string"},
+        }))},
         "seconds": {"type": "integer"},
         "runs": {
             "type": "array",
@@ -741,7 +718,7 @@ fn schema_document() -> Value {
         },
     }));
 
-    let render_schema = strict_object(json!({
+    let render_schema = envelope_schema(json!({
         "frames": {"type": "integer"},
         "seconds": {"type": "number"},
         "fps_equivalent": {"type": "number"},
@@ -758,9 +735,10 @@ fn schema_document() -> Value {
             "probe": {
                 "summary": "one-shot status of the running GUI",
                 "flags": {"--json": "force JSON on a TTY",
-                          "--at": "offline probe — lands with the studio wave"},
+                          "--socket": "pin a control socket path",
+                          "--at": "TIME, offline probe unavailable"},
                 "exit": {"0": "running or not-running (both ok)",
-                         "2": "--at not built yet", "4": "socket unreadable"},
+                         "2": "--at not built yet", "3": "bad arguments", "4": "socket unreadable"},
             },
             "ctl": {
                 "summary": "send one control verb to the running GUI",
@@ -792,6 +770,10 @@ fn schema_document() -> Value {
             },
             "tap": {
                 "summary": "NDJSON stream of beam frames",
+                "flags": {"--json": "accepted, stream is always JSON",
+                          "--socket": "pin a control socket path"},
+                "exit": {"0": "consumer closed", "2": "not running",
+                         "3": "bad arguments", "4": "socket failure"},
                 "events": {
                     "hello": {"tool": "string", "version": "string",
                               "protocol": "integer", "pid": "integer",
@@ -824,8 +806,9 @@ fn schema_document() -> Value {
             },
             "bench": {
                 "summary": "run the performance gates and report the numbers",
-                "flags": {"--seconds": "integer, per-run duration (default 5)",
-                          "--output": "json (default) — the shape is outputs.bench"},
+                "flags": {"--seconds": "positive integer, per-run duration (default 4)",
+                          "--json": "force JSON on a TTY",
+                          "--output": "json, also automatic when piped. See outputs.bench"},
                 "exit": {"0": "ran (read all_gates_pass for the verdict)",
                          "3": "bad arguments", "4": "a run could not execute"},
                 "note": "exit 0 means the bench ran, NOT that the gates passed — \
@@ -834,10 +817,11 @@ fn schema_document() -> Value {
             "render": {
                 "summary": "offline render of a track or .phos to mp4",
                 "args": {"input": "audio file or .phos", "output": "path ending .mp4"},
-                "flags": {"--rate": "integer sample rate",
+                "flags": {"--rate": "integer sample rate, at least 60 Hz",
                           "--renderer": "gpu|cpu",
-                          "--size": "WxH",
-                          "--dump-frame": "N:PATH — write frame N as a PNG",
+                          "--size": "WxH, positive even dimensions for yuv420p",
+                          "--dump-frame": "N:PATH, write zero-based frame N as a PPM",
+                          "--json": "force JSON on a TTY",
                           "--output": "json — the shape is outputs.render"},
                 "exit": {"0": "rendered", "3": "bad arguments",
                          "4": "decode or encode failed"},

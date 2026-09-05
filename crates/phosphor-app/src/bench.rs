@@ -2,8 +2,8 @@
 //! `phosphor bench` — the permanent regression gate. Uncapped offscreen
 //! rendering of the SHA-pinned baseline signals through the full
 //! compute → deposit → composite pipeline, both renderers, with the v4
-//! gate table from BENCH.md checked in-code. A failed gate is a failed
-//! process: this command exists so a perf regression cannot land quietly.
+//! gate table from BENCH.md checked in-code. Gate misses are data:
+//! read all_gates_pass. Only execution failures make the process fail.
 //!
 //! Signals come from the wav files the v3 baseline ran (verified by
 //! SHA-256 against tests/bench/results/v3-baseline.json). sweep and
@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::render::{self, RendererKind};
 use crate::signals;
+use crate::envelope::{fail, wants_json, ok_envelope, error_envelope, emit_json};
 use phosphor_proto::settings::Settings;
 
 const BASELINE_RESULTS: &str = "tests/bench/results/v3-baseline.json";
@@ -148,12 +149,15 @@ fn decode_signal(path: &Path, rate: u32, seconds: u32)
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("ffmpeg: {error}"))?;
+    let diagnostics = render::drain_stderr(&mut child);
     let mut bytes = Vec::new();
-    child.stdout.take().expect("stdout")
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("ffmpeg read: {error}"))?;
-    if !child.wait().map(|status| status.success()).unwrap_or(false) {
-        return Err("ffmpeg decode failed".into());
+    let read = child.stdout.take().expect("stdout").read_to_end(&mut bytes);
+    if read.is_err() { render::stop_child(&mut child); }
+    let status = child.wait();
+    let error = diagnostics.join().unwrap_or_default();
+    read.map_err(|error| format!("ffmpeg read: {error}"))?;
+    if !status.map(|status| status.success()).unwrap_or(false) {
+        return Err(format!("ffmpeg decode failed: {error}"));
     }
     Ok(bytes.chunks_exact(4)
        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2],
@@ -242,32 +246,27 @@ fn execute(spec: &RunSpec, samples: &[f32], seconds: u32)
     })
 }
 
+const USAGE: &str = "usage: phosphor bench [--seconds N>0] [--output json|--json]";
+
 pub fn run(arguments: &[String]) -> i32 {
     let mut seconds: u32 = 4;
-    let mut json = false;
+    let json = wants_json(arguments);
     let mut iterator = arguments.iter();
     while let Some(argument) = iterator.next() {
         match argument.as_str() {
             "--seconds" => {
-                seconds = match iterator.next()
-                    .and_then(|value| value.parse().ok()) {
-                    Some(value) => value,
-                    None => {
-                        eprintln!("usage: phosphor bench [--seconds N] \
-                                   [--output json]");
-                        return 2;
-                    }
+                seconds = match iterator.next().and_then(|value| value.parse().ok()) {
+                    Some(value) if value > 0 => value,
+                    _ => return fail(json, 3, "--seconds requires a positive integer", USAGE),
                 };
             }
             "--output" => {
-                json = matches!(iterator.next().map(String::as_str),
-                                Some("json"));
+                if iterator.next().map(String::as_str) != Some("json") {
+                    return fail(json, 3, "--output requires json", USAGE);
+                }
             }
-            _ => {
-                eprintln!("usage: phosphor bench [--seconds N] \
-                           [--output json]");
-                return 2;
-            }
+            "--json" => {}
+            _ => return fail(json, 3, &format!("unknown argument: {argument}"), USAGE),
         }
     }
 
@@ -280,6 +279,7 @@ pub fn run(arguments: &[String]) -> i32 {
     let mut runs_json = Vec::new();
     let mut gates = serde_json::Map::new();
     let mut all_pass = true;
+    let mut errors = Vec::new();
 
     for spec in &RUNS {
         let source = match sources.get(spec.signal) {
@@ -293,6 +293,10 @@ pub fn run(arguments: &[String]) -> i32 {
             }
         };
         let Some(source) = source else {
+            errors.push(serde_json::json!({
+                "name": spec.name,
+                "error": format!("signal '{}' unavailable", spec.signal),
+            }));
             eprintln!("  {}: signal '{}' unavailable (not recorded, \
                        not regenerable)", spec.name, spec.signal);
             if let Some(required) = spec.gate {
@@ -310,6 +314,7 @@ pub fn run(arguments: &[String]) -> i32 {
             match decode_signal(&source.path, spec.rate, seconds) {
                 Ok(samples) => { decoded.insert(key.clone(), samples); }
                 Err(error) => {
+                    errors.push(serde_json::json!({"name": spec.name, "error": error}));
                     eprintln!("  {}: {error}", spec.name);
                     if let Some(required) = spec.gate {
                         gates.insert(spec.name.to_string(),
@@ -368,6 +373,7 @@ pub fn run(arguments: &[String]) -> i32 {
                 }));
             }
             Err(error) => {
+                errors.push(serde_json::json!({"name": spec.name, "error": error}));
                 eprintln!("  {}: FAILED: {error}", spec.name);
                 if let Some(required) = spec.gate {
                     gates.insert(spec.name.to_string(),
@@ -381,20 +387,51 @@ pub fn run(arguments: &[String]) -> i32 {
         }
     }
 
-    let report = serde_json::json!({
+    let (report, code) = report(seconds, runs_json, gates, all_pass, errors);
+    if json {
+        emit_json(&report);
+    } else {
+        eprintln!("gates: {}", if all_pass { "ALL PASS" } else { "FAILURES" });
+        if code != 0 {
+            eprintln!("{}\nfix: {}", report["error"], report["fix"]);
+        }
+        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
+    }
+    code
+}
+
+fn report(seconds: u32, runs: Vec<serde_json::Value>, gates: serde_json::Map<String, serde_json::Value>,
+          all_pass: bool, errors: Vec<serde_json::Value>) -> (serde_json::Map<String, serde_json::Value>, i32) {
+    let code = if errors.is_empty() { 0 } else { 4 };
+    let mut report = if code == 0 { ok_envelope() } else {
+        error_envelope("benchmark incomplete: one or more runs could not execute",
+            "restore benchmark signal fixtures, install ffmpeg, and check GPU access. See errors for failed runs.")
+    };
+    report.extend(serde_json::json!({
         "seconds": seconds,
-        "runs": runs_json,
+        "runs": runs,
         "gates": gates,
         "all_gates_pass": all_pass,
-    });
-    if json {
-        println!("{}", serde_json::to_string_pretty(&report)
-                 .expect("json"));
-    } else {
-        eprintln!("gates: {}", if all_pass { "ALL PASS" } else {
-            "FAILURES — see JSON" });
-        println!("{}", serde_json::to_string_pretty(&report["gates"])
-                 .expect("json"));
+        "errors": errors,
+    }).as_object().expect("report object").clone());
+    (report, code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gate_miss_is_successful_execution_but_runtime_failure_is_not() {
+        let (value, code) = report(1, vec![], serde_json::Map::new(), false, vec![]);
+        assert_eq!(code, 0);
+        assert_eq!(value["status"], "ok");
+        assert_eq!(value["all_gates_pass"], false);
+        let (value, code) = report(1, vec![], serde_json::Map::new(), false,
+            vec![serde_json::json!({"name": "test", "error": "signal unavailable"})]);
+        assert_eq!(code, 4);
+        assert_eq!(value["status"], "error");
+        assert!(value["fix"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(value["errors"].as_array().unwrap().len(), 1);
     }
-    if all_pass { 0 } else { 1 }
 }

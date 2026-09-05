@@ -97,11 +97,11 @@ pub struct PostcardState {
 }
 
 impl Shell {
-    /// The main toolbar row (§4.3): [⏻ Live][status…][⏺][📷][mode][⟳][target][icon]
+    /// Acquisition, display, source, and export groups wrap without splitting controls.
     pub(crate) fn ui_toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            // Live is a PRIMARY control → carved/dimensional (the
-            // "stone toggle" — depth encodes importance, skill rule).
+        let source_width = (ui.available_width() - 24.0).clamp(260.0, 360.0);
+        ui.horizontal_wrapped(|ui| {
+            control_group(ui, "acquisition", 150.0, |ui| {
             if self.carved_toggle(ui, "⏻ LIVE", self.capture_on,
                                   "Toggle audio capture (Space). \
                                    Off = zero CPU.")
@@ -125,11 +125,54 @@ impl Shell {
                 self.actions.push(UiAction::PinToggle);
             }
 
-            // pack_end order, right → left
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // icon + label render the LIVE beam source, not the
-                // remembered target id — the two drifted once (the
-                // "Spotify still selected" bug) and never again
+            });
+            control_group(ui, "display-mode", 194.0, |ui| {
+                ui.label(egui::RichText::new("MODE").monospace().small()
+                    .color(self.active_palette.muted));
+                let mode_label = DISPLAY_MODES
+                    .iter()
+                    .find(|(id, _)| *id == self.settings.display_mode)
+                    .map(|(_, label)| *label)
+                    .unwrap_or("XY (scope art)");
+                egui::ComboBox::from_id_salt("mode")
+                    .width(142.0)
+                    .truncate()
+                    .selected_text(mode_label)
+                    .show_ui(ui, |ui| {
+                        for (id, label) in DISPLAY_MODES {
+                            if ui.selectable_label(
+                                self.settings.display_mode == id, label)
+                                .clicked()
+                            {
+                                self.settings.display_mode = id.to_string();
+                                self.actions.push(UiAction::ModeChanged);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "The ways to see sound — XY scope art, \
+                         waveforms, spectra, true 3D");
+
+            });
+            control_group(ui, "exports", 64.0, |ui| {
+                if self.bevel_button(
+                        ui, icon::CAMERA,
+                        "Snapshot to ~/Pictures/Phosphor (S)")
+                    .clicked()
+                {
+                    self.actions.push(UiAction::SaveSnapshot);
+                }
+                if self.bevel_button(
+                        ui, icon::RECORD,
+                        "Save the last 10 s as mp4 with sound (C)")
+                    .clicked()
+                {
+                    self.actions.push(UiAction::SaveClip);
+                }
+            });
+            ui.add_space((ui.available_size_before_wrap().x - source_width - ui.spacing().item_spacing.x).max(0.0));
+            control_group(ui, "source-select", source_width, |ui| {
                 use crate::shell::BeamSource;
                 let kind_icon = match &self.beam_source {
                     BeamSource::Player { .. } => icon::PLAY,
@@ -145,17 +188,16 @@ impl Shell {
                     }
                     BeamSource::Silent => icon::SPEAKER_X,
                 };
-                ui.label(kind_icon);
+                ui.label(egui::RichText::new("SOURCE").monospace().small()
+                    .color(self.active_palette.muted));
 
                 let selected_label = self.beam_source.combo_label(|id| {
                     self.target_cache.iter()
                         .find(|t| t.combo_id() == id)
                         .map(|t| t.label.clone())
                 });
-                egui::ComboBox::from_id_salt("target")
-                    .width(240.0)
-                    .selected_text(selected_label)
-    .show_ui(ui, |ui| {
+                bounded_combo(ui, "target", source_width - 126.0,
+                    &selected_label, |ui| {
                         let mut clicked = None;
                         // grouped: OUT (whole outputs) · APP (one
                         // program) · IN (microphones) — the flat list
@@ -209,8 +251,7 @@ impl Shell {
                     })
                     .response
                     .on_hover_text(
-                        "What to scope: APP = one playing application, \
-                         OUT = everything on that output, IN = microphones");
+                        format!("{selected_label}\nAPP: one application. OUT: whole output. IN: microphone."));
 
                 if self.bevel_button(ui, icon::ARROW_CLOCKWISE,
                                      "Re-scan devices and playing apps")
@@ -219,61 +260,19 @@ impl Shell {
                     self.actions.push(UiAction::RefreshTargets);
                 }
 
-                let mode_label = DISPLAY_MODES
-                    .iter()
-                    .find(|(id, _)| *id == self.settings.display_mode)
-                    .map(|(_, label)| *label)
-                    .unwrap_or("XY (scope art)");
-                egui::ComboBox::from_id_salt("mode")
-                    .selected_text(mode_label)
-                    .show_ui(ui, |ui| {
-                        for (id, label) in DISPLAY_MODES {
-                            if ui.selectable_label(
-                                self.settings.display_mode == id, label)
-                                .clicked()
-                            {
-                                self.settings.display_mode = id.to_string();
-                                self.actions.push(UiAction::ModeChanged);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "The ways to see sound — XY scope art, \
-                         waveforms, spectra, true 3D");
-
-                if self.bevel_button(
-                        ui, icon::CAMERA,
-                        "Snapshot to ~/Pictures/Phosphor (S)")
-                    .clicked()
-                {
-                    self.actions.push(UiAction::SaveSnapshot);
-                }
-                if self.bevel_button(
-                        ui, icon::RECORD,
-                        "Save the last 10 s as mp4 with sound (C)")
-                    .clicked()
-                {
-                    self.actions.push(UiAction::SaveClip);
-                }
-                // (the settings gear lives at the right end of the
-                // sliders row now — directly below the source icon)
-
-                // status text expands in the middle (ellipsized by clip)
-                let status = self.status_line.clone();
-                ui.add(egui::Label::new(status).truncate());
+                ui.label(kind_icon).on_hover_text(&self.status_line);
             });
         });
     }
 
     /// The slider row (§4.4): Gain, Glow, Beam — scale + percent spin.
     pub(crate) fn ui_sliders(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let auto_gain = self.settings.auto_gain;
-            let mut gain = self.settings.gain;
+            let mut gain = if auto_gain { self.effective_gain } else { self.settings.gain };
             let mut text_ids = std::mem::take(&mut self.text_focus_ids);
             if data_slider(ui, SliderSpec {
-                name: "Gain", minimum: 0.1, maximum: 7.0,
+                name: if auto_gain { "Gain\nAUTO" } else { "Gain" }, minimum: 0.1, maximum: 7.0,
                 tooltip: "Deflection scale — ×1 is unity; also mouse \
                           scroll over the scope",
                 enabled: !auto_gain,
@@ -282,14 +281,6 @@ impl Shell {
             }, &mut gain, &mut text_ids) {
                 self.settings.gain = gain;
                 self.actions.push(UiAction::SignalTuning);
-            }
-            if auto_gain {
-                ui.label(egui::RichText::new("auto")
-                    .monospace().size(11.0)
-                    .color(self.active_palette.accent))
-                    .on_hover_text(
-                        "Auto gain is sizing the trace — the effective \
-                         gain follows the signal's peak");
             }
             let mut glow = self.settings.persistence;
             if data_slider(ui, SliderSpec {
@@ -319,19 +310,17 @@ impl Shell {
             // the settings pair rides the far right of THIS row so the
             // gear sits directly BELOW the toolbar's source icon (Ben:
             // "farmost right, below the music icon"), Manual beside it
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.bevel_toggle(ui, icon::GEAR,
-                                         self.settings_panel_open,
-                                         "Settings")
-                    {
-                        self.settings_panel_open =
-                            !self.settings_panel_open;
-                    }
+            ui.add_space((ui.available_size_before_wrap().x - 64.0 - ui.spacing().item_spacing.x).max(0.0));
+            control_group(ui, "settings-tools", 64.0, |ui| {
                     if self.bevel_toggle(ui, icon::BOOK_OPEN,
                                          self.manual_open, "Manual")
                     {
                         self.manual_open = !self.manual_open;
+                    }
+                    if self.bevel_toggle(ui, icon::GEAR,
+                                         self.settings_panel_open, "Settings")
+                    {
+                        self.settings_panel_open = !self.settings_panel_open;
                     }
                 });
         });
@@ -1124,6 +1113,10 @@ impl Shell {
         };
         let text_pos = rect.center() - galley.size() / 2.0 + nudge;
         painter.galley(text_pos, galley, palette.ink);
+        if response.has_focus() {
+            painter.rect_stroke(rect.shrink(2.0), 0.0,
+                egui::Stroke::new(1.0, palette.accent), egui::StrokeKind::Inside);
+        }
     }
 
     /// A carved, dimensional toggle for a PRIMARY control (Live, the
@@ -1151,6 +1144,11 @@ impl Shell {
             ui.painter().text(
                 rect.center(), egui::Align2::CENTER_CENTER, label, font,
                 text_color);
+            if response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(2.0), 0.0,
+                    egui::Stroke::new(1.0, self.active_palette.accent),
+                    egui::StrokeKind::Inside);
+            }
         }
         response.on_hover_text(tooltip).clicked()
     }
@@ -2145,8 +2143,10 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
         name, minimum, maximum, tooltip, enabled, display, drag_speed,
     } = spec;
     let mut changed = false;
+    control_group(ui, name.trim_end_matches("\nAUTO"), 218.0, |ui| {
     ui.add_enabled_ui(enabled, |ui| {
-        ui.label(name);
+        ui.add_sized([40.0, 26.0], egui::Label::new(name).wrap());
+        ui.spacing_mut().slider_width = 100.0;
         changed |= ui
             .add(egui::Slider::new(value, minimum..=maximum)
                  .show_value(false)
@@ -2159,7 +2159,7 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
             ui.style_mut().text_styles.insert(
                 egui::TextStyle::Button,
                 egui::FontId::monospace(12.5));
-            let spin = ui.add(
+            let spin = ui.add_sized([54.0, 26.0],
                 egui::DragValue::new(value)
                     .range(minimum..=maximum)
                     .speed(drag_speed)
@@ -2172,5 +2172,86 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
             }
         });
     });
+    });
     changed
+}
+
+/// A fixed allocation makes wrapping move the whole group, not individual widgets.
+fn control_group<R>(ui: &mut egui::Ui, id: &str, width: f32,
+                    contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(egui::vec2(width, 30.0),
+        egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.push_id(id, contents).inner
+        }).inner
+}
+
+fn bounded_combo<R>(ui: &mut egui::Ui, id: &str, width: f32, selected: &str,
+                    contents: impl FnOnce(&mut egui::Ui) -> R)
+                    -> egui::InnerResponse<Option<R>> {
+    ui.allocate_ui_with_layout(egui::vec2(width, 30.0),
+        egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            egui::ComboBox::from_id_salt(id).width(width).truncate()
+                .selected_text(selected).show_ui(ui, contents)
+        }).inner
+}
+
+#[cfg(test)]
+mod layout_tests {
+    #[test]
+    fn long_source_keeps_refresh_and_status_inside_its_cell() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO, egui::vec2(480.0, 400.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let left = ui.cursor().left();
+                super::control_group(ui, "source-select", 360.0, |ui| {
+                    ui.label(egui::RichText::new("SOURCE").monospace().small());
+                    let combo = super::bounded_combo(ui, "target", 234.0,
+                        &"Long source name ".repeat(15), |ui| { ui.label("source"); });
+                    let refresh = ui.button("R");
+                    let status = ui.label("S");
+                    for rect in [combo.response.rect, refresh.rect, status.rect] {
+                        assert!(rect.right() <= left + 360.0, "escaped cell: {rect:?}");
+                    }
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn calibration_groups_wrap_intact_with_stable_widget_ids() {
+        let ctx = egui::Context::default();
+        let mut ids = Vec::new();
+        for width in [640.0, 480.0, 640.0] {
+            let mut cells = Vec::new();
+            let mut current_ids = Vec::new();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(width, 400.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for name in ["Gain", "Glow", "Beam"] {
+                            super::control_group(ui, name, 218.0, |ui| {
+                                let r = ui.add_sized([200.0, 26.0], egui::Button::new(name));
+                                cells.push(r.rect);
+                                current_ids.push(r.id);
+                            });
+                        }
+                    });
+                });
+            });
+            for cell in &cells {
+                assert!(cell.left() >= 0.0 && cell.right() <= width,
+                    "cell {cell:?} escaped width {width}");
+            }
+            assert!(cells[2].top() > cells[0].top(), "third cell must wrap");
+            if ids.is_empty() { ids = current_ids; }
+            else { assert_eq!(ids, current_ids); }
+        }
+    }
 }

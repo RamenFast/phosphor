@@ -22,6 +22,7 @@ mod bench;
 mod chrome;
 mod compose;
 mod control;
+mod envelope;
 mod exports;
 mod feed;
 mod keyboard;
@@ -69,13 +70,7 @@ fn reexec_in_background(arguments: &[String]) -> i32 {
         }
     };
     use std::os::unix::process::CommandExt;
-    let error = std::process::Command::new("xvfb-run")
-        .arg("-a")
-        .args(["-s", "-screen 0 1280x800x24"])
-        .arg(self_exe)
-        .args(rest)
-        .env("PHOSPHOR_BACKGROUND", "1")
-        .exec();
+    let error = background_command(&self_exe, &rest).exec();
     // exec only returns on failure
     eprintln!("phosphor --background: could not launch xvfb-run: {error}");
     eprintln!(
@@ -84,6 +79,20 @@ fn reexec_in_background(arguments: &[String]) -> i32 {
     );
     2
 }
+
+fn background_command(executable: &std::path::Path, args: &[&String])
+                      -> std::process::Command {
+    let mut command = std::process::Command::new("xvfb-run");
+    command.arg("-a")
+        .args(["-s", "-screen 0 2560x1440x24"])
+        .arg(executable).args(args)
+        .env("PHOSPHOR_BACKGROUND", "1")
+        // BUGLOG #23: winit prefers Wayland even when Xvfb sets DISPLAY.
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET");
+    command
+}
+
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -231,4 +240,22 @@ fn print_help() {
          docs: man phosphor · docs/MANUAL.md · docs/AGENTS.md",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+#[cfg(test)]
+mod background_tests {
+    #[test]
+    fn background_launch_removes_both_wayland_routes() {
+        let args = [String::from("--exit-after"), String::from("1")];
+        let refs: Vec<_> = args.iter().collect();
+        let command = super::background_command(std::path::Path::new("/usr/bin/phosphor"), &refs);
+        let changes: std::collections::HashMap<_, _> = command.get_envs().collect();
+        for name in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"] {
+            assert_eq!(changes.get(std::ffi::OsStr::new(name)), Some(&None));
+        }
+        assert_eq!(changes[std::ffi::OsStr::new("PHOSPHOR_BACKGROUND")],
+                   Some(std::ffi::OsStr::new("1")));
+        let args: Vec<_> = command.get_args().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(args, ["-a", "-s", "-screen 0 2560x1440x24", "/usr/bin/phosphor", "--exit-after", "1"]);
+    }
 }

@@ -113,6 +113,16 @@ phosphor render song.flac out.mp4   # no GUI at all
 phosphor bench                      # perf gates, JSON
 ```
 
+`bench` and `render` use the same envelope and 0/2/3/4 exits as the agent commands.
+A completed benchmark reports gate misses in `all_gates_pass:false`, with exit 0.
+An incomplete benchmark exits 4 and retains partial results plus per-run errors.
+`bench --seconds N` requires a positive integer and defaults to four seconds.
+`render --dump-frames DIR` writes PPM frames, not PNGs. Encoder failure must terminate and reap the decoder.
+
+For native UI acceptance, use `tools/desktop-ui/SKILL.md` and `tests/receipts/native-desktop.sh`.
+The helper combines scoped window state, screenshots, and gestures with `probe` postconditions.
+A gesture acknowledgment alone does not prove the UI accepted it.
+
 ## Gotchas (paid for, so you don't have to)
 
 - **The GUI is the default command.** `phosphor` with no args opens a

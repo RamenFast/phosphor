@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eEuo pipefail
+VERSION=0.1.0
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+SOCKET='' WAYLAND='' args=()
+command -v jq >/dev/null || { echo 'desktop-ui: jq unavailable. Fix: install jq.' >&2; exit 2; }
+emit() { jq -cn --arg version "$VERSION" --arg ts "$(date -Is)" --argjson payload "$1" '$payload + {tool:"desktop-ui",version:$version,ts:$ts}'; }
+fail() { emit "$(jq -cn --arg error "$2" --arg fix "$3" '{status:"error",error:$error,fix:$fix}')"; exit "$1"; }
+trap 'fail 4 "Desktop command failed" "Inspect stderr and refresh the selected compositor and window."' ERR
+while (($#)); do
+    case "$1" in
+        --) shift; args+=("$@"); break ;;
+        --socket|--wayland)
+            (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail 3 "$1 needs a path" 'Use desktop-ui schema.'
+            if [[ "$1" == --socket ]]; then SOCKET="$2"; else WAYLAND="$2"; fi
+            shift 2 ;;
+        --json) shift ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+set -- "${args[@]}"
+verb="${1:-schema}"
+(($# == 0)) || shift
+if [[ "$verb" == schema || "$verb" == help ]]; then
+    (($# == 0)) || fail 3 'Unexpected arguments' 'Use desktop-ui schema.'
+    emit '{"status":"ok","always_json":true,"verbs":{"check":"--socket IPC --wayland WAYLAND","windows":"--socket IPC","inspect":"ID --socket IPC","screenshot":"ID NEW.png --socket IPC --wayland WAYLAND","click":"ID X Y [left|right|middle] --socket IPC --wayland WAYLAND","move":"ID X Y --socket IPC --wayland WAYLAND","drag":"ID X1 Y1 X2 Y2 --socket IPC --wayland WAYLAND","key":"ID KEY --socket IPC --wayland WAYLAND","type":"ID TEXT --socket IPC --wayland WAYLAND"},"coordinates":"logical client pixels, relative to window content","exit":{"0":"completed, input requires app-state verification","2":"unavailable","3":"bad arguments","4":"runtime failure"},"input_receipt":{"delivered":"protocol completed","ui_verified":"always false, verify the application separately"}}'
+    exit 0
+fi
+case "$verb" in check|windows|inspect|screenshot|click|move|drag|key|type) ;; *) fail 3 "Unknown verb: $verb" 'Use desktop-ui schema.' ;; esac
+for tool in swaymsg timeout; do command -v "$tool" >/dev/null || fail 2 "$tool unavailable" "Install $tool."; done
+[[ -S "$SOCKET" ]] || fail 2 'Explicit Sway IPC socket unavailable' 'Pass --socket with a live Sway IPC socket path.'
+ipc() {
+    local reply
+    reply="$(timeout 5 swaymsg -s "$SOCKET" -r "$@" 2>&1)" || fail 4 "Sway IPC failed: $reply" 'Recheck the selected compositor socket.'
+    if ! jq -e 'if type=="array" then all(.[]; .success? != false) else true end' >/dev/null <<<"$reply"; then
+        fail 4 "Sway rejected command: $reply" 'Inspect the target and retry the supported action.'
+    fi
+    printf '%s' "$reply"
+}
+if [[ "$verb" != windows && "$verb" != inspect ]]; then
+    [[ -S "$WAYLAND" ]] || fail 2 'Explicit Wayland socket unavailable' 'Pass --wayland with the matching compositor socket.'
+    command -v fuser >/dev/null || fail 2 'fuser unavailable' 'Install psmisc to verify compositor ownership.'
+    ipc_pids="$(fuser "$SOCKET" 2>/dev/null || true)"
+    wayland_pids="$(fuser "$WAYLAND" 2>/dev/null || true)"
+    matched=0
+    for pid in $ipc_pids; do
+        for peer in $wayland_pids; do [[ "$pid" != "$peer" ]] || matched=1; done
+    done
+    ((matched)) || fail 3 'IPC and Wayland sockets do not share a compositor process' 'Select both sockets from the same running compositor.'
+    WAYLAND="$(realpath "$WAYLAND")"
+    export WAYLAND_DISPLAY="$WAYLAND"
+    unset WAYLAND_SOCKET
+fi
+if [[ "$verb" == check ]]; then
+    (($# == 0)) || fail 3 'check takes no positional arguments' 'Use desktop-ui schema.'
+    for tool in grim wtype; do command -v "$tool" >/dev/null || fail 2 "$tool unavailable" "Install $tool."; done
+    [[ -x "$ROOT/pointer/target/release/desktop-ui-pointer" ]] || fail 2 'Pointer helper not built' "Run $ROOT/install.sh."
+    version="$(ipc -t get_version)"
+    emit "$(jq -cn --argjson compositor "$version" --arg socket "$SOCKET" --arg wayland "$WAYLAND" '{status:"ok",compositor:$compositor,socket:$socket,wayland:$wayland,input_tested:false}')"
+    exit 0
+fi
+tree="$(ipc -t get_tree)"
+if [[ "$verb" == windows ]]; then
+    (($# == 0)) || fail 3 'windows takes no positional arguments' 'Use desktop-ui schema.'
+    emit "$(jq -c '{status:"ok",windows:[..|objects|select(.pid? != null and (.app_id? != null or .window? != null))|{id,pid,app_id,name,rect,window_rect,focused,fullscreen_mode}]}' <<<"$tree")"
+    exit 0
+fi
+id="${1:-}"
+[[ "$id" =~ ^[0-9]+$ && ${#id} -le 15 ]] || fail 3 'A numeric container ID is required' 'Read desktop-ui windows and select an exact ID.'
+shift
+node="$(jq -c --argjson id "$id" '[..|objects|select(.id?==$id and .pid? != null)][0] // empty' <<<"$tree")"
+[[ -n "$node" ]] || fail 2 "Window $id is no longer present" 'Refresh desktop-ui windows.'
+if [[ "$verb" == inspect ]]; then
+    (($# == 0)) || fail 3 'inspect needs only ID' 'Use desktop-ui schema.'
+    emit "$(jq -cn --argjson window "$node" '{status:"ok",window:$window}')"
+    exit 0
+fi
+read -r x y width height < <(jq -r '[.rect.x+.window_rect.x,.rect.y+.window_rect.y,.window_rect.width,.window_rect.height]|@tsv' <<<"$node")
+((width > 0 && height > 0)) || fail 2 'Window has no mapped content' 'Wait for a mapped window and inspect it again.'
+if [[ "$verb" == screenshot ]]; then
+    (($# == 1)) || fail 3 'screenshot needs ID and a new PNG path' 'Use desktop-ui schema.'
+    path="$1"
+    [[ "$path" == *.png && ! -e "$path" && ! -e "$path.json" ]] || fail 3 'Screenshot path must be a new .png file' 'Choose an unused PNG path.'
+    timeout 8 grim -s 1 -g "$x,$y ${width}x${height}" "$path" || fail 4 'Screenshot failed' 'Check the output directory and screencopy support.'
+    hash="$(sha256sum "$path" | cut -d' ' -f1)"
+    receipt="$(jq -cn --arg path "$(realpath "$path")" --arg hash "$hash" --argjson window "$node" '{status:"ok",path:$path,sha256:$hash,window:$window,coordinates:"logical client pixels, scale 1"}')"
+    emit "$receipt" | tee "$path.json"
+    exit 0
+fi
+case "$verb" in
+    move|click|drag)
+        expected=2; [[ "$verb" != click ]] || expected=3
+        if [[ "$verb" == drag ]]; then
+            (($# == 4)) || fail 3 'drag needs ID X1 Y1 X2 Y2' 'Use desktop-ui schema.'
+        else
+            (($# == 2 || ($# == expected && expected == 3))) || fail 3 "$verb needs ID X Y and an optional click button" 'Use desktop-ui schema.'
+        fi
+        [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ && ${#1} -le 8 && ${#2} -le 8 ]] || fail 3 'Coordinates must be nonnegative integers' 'Use logical client coordinates from a scale-1 screenshot.'
+        lx=$((10#$1)); ly=$((10#$2))
+        lx2=$lx; ly2=$ly
+        if [[ "$verb" == drag ]]; then
+            [[ "$3" =~ ^[0-9]+$ && "$4" =~ ^[0-9]+$ && ${#3} -le 8 && ${#4} -le 8 ]] || fail 3 'Drag endpoint must use nonnegative integers' 'Use logical client coordinates from a scale-1 screenshot.'
+            lx2=$((10#$3)); ly2=$((10#$4))
+        fi
+        ((lx < width && ly < height && lx2 < width && ly2 < height)) || fail 3 'Coordinates lie outside the selected window' 'Capture a new screenshot and choose interior endpoints.'
+        button="${3:-left}"; [[ "$verb" != move ]] || button=move
+        [[ "$verb" != drag ]] || button=left
+        [[ "$verb" != click || "$button" != move ]] || fail 3 'click requires a mouse button' 'Use left, right, or middle.'
+        case "$button" in left|right|middle|move) ;; *) fail 3 'Unknown pointer button' 'Use left, right, or middle.' ;; esac
+        outputs="$(ipc -t get_outputs)"
+        read -r ox oy ow oh < <(jq -r '[.[]|select(.active)|.rect] as $r | ($r|map(.x)|min) as $x | ($r|map(.y)|min) as $y | [$x,$y,($r|map(.x+.width)|max)-$x,($r|map(.y+.height)|max)-$y]|@tsv' <<<"$outputs")
+        px=$((x+lx-ox)); py=$((y+ly-oy))
+        px2=$((x+lx2-ox)); py2=$((y+ly2-oy))
+        ((px >= 0 && py >= 0 && px < ow && py < oh && px2 >= 0 && py2 >= 0 && px2 < ow && py2 < oh)) || fail 3 'Target is outside the active output bounds' 'Bring both gesture endpoints onto an active output.'
+        ;;
+    key|type) (($# == 1)) || fail 3 "$verb needs ID and one value" 'Use desktop-ui schema.' ;;
+esac
+ipc "[con_id=$id] focus" >/dev/null
+focused="$(ipc -t get_tree | jq -r '[..|objects|select(.focused? == true and .pid? != null)][0].id // 0')"
+[[ "$focused" == "$id" ]] || fail 4 'Selected window did not gain focus' 'Inspect the compositor tree before sending input.'
+current="$(ipc -t get_tree | jq -c --argjson id "$id" '[..|objects|select(.id?==$id)][0]|{rect,window_rect}')"
+original="$(jq -c '{rect,window_rect}' <<<"$node")"
+[[ "$current" == "$original" ]] || fail 4 'Window geometry changed while focusing' 'Capture a fresh screenshot and retry with current coordinates.'
+case "$verb" in
+    click|move) timeout 8 "$ROOT/pointer/target/release/desktop-ui-pointer" "$WAYLAND" "$px" "$py" "$ow" "$oh" "$button" || fail 4 'Native pointer action failed' 'Check the virtual-pointer protocol and selected output geometry.' ;;
+    drag) timeout 8 "$ROOT/pointer/target/release/desktop-ui-pointer" "$WAYLAND" "$px" "$py" "$ow" "$oh" drag "$px2" "$py2" || fail 4 'Native pointer drag failed' 'Check the virtual-pointer protocol and both endpoint coordinates.' ;;
+    key) timeout 8 wtype -s 200 -P "$1" -s 80 -p "$1" -s 120 || fail 4 'Key input failed' 'Use an XKB key name such as Tab, Return, F11, or Escape.' ;;
+    type) timeout 8 wtype -s 200 -- "$1" || fail 4 'Text input failed' 'Check virtual-keyboard support and the focused text field.' ;;
+esac
+emit "$(jq -cn --arg action "$verb" --argjson id "$id" '{status:"ok",action:$action,id:$id,delivered:true,ui_verified:false,fix:"Inspect application state and capture the rendered result before claiming the gesture succeeded."}')"

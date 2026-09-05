@@ -6,13 +6,12 @@
 //! a small model can repair its kit in one round-trip. Every error names
 //! a fix and points at docs/phoskit.schema.json.
 
-use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use phosphor_proto::phoskit::{self, OPERATIONS};
 use serde_json::{json, Map, Value};
+use crate::envelope::{base_envelope, emit_json, wants_json};
 
-const TOOL: &str = "phosphor";
 const OPS_FIX: &str = "see docs/phoskit.schema.json; ops: rotate, midside, \
                        ringmod, wobble, matrix, chandelay";
 
@@ -21,50 +20,6 @@ usage: phosphor kit <validate|inspect> <file.phoskit>… [--json]
   validate   is this a well-formed kit?  (ok | error+fix)
   inspect    list its stages, params, and what each op does
   several files: each is reported; exit reflects the worst";
-
-fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
-fn now() -> String {
-    let output = std::process::Command::new("date")
-        .arg("-Is")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    if output.is_empty() {
-        format!(
-            "{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-        )
-    } else {
-        output
-    }
-}
-
-fn wants_json(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--json") || !std::io::stdout().is_terminal()
-}
-
-fn base_envelope(status: &str) -> Map<String, Value> {
-    let mut map = Map::new();
-    map.insert("status".into(), json!(status));
-    map.insert("tool".into(), json!(TOOL));
-    map.insert("version".into(), json!(version()));
-    map.insert("ts".into(), json!(now()));
-    map
-}
-
-fn emit_json(map: &Map<String, Value>) {
-    if let Ok(text) = serde_json::to_string(&Value::Object(map.clone())) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{text}");
-    }
-}
 
 pub fn run(args: &[String]) -> i32 {
     let json = wants_json(args);

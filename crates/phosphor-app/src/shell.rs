@@ -33,6 +33,34 @@ const QUIET_PEAK_THRESHOLD: f32 = 1e-4;
 const QUIET_FRAMES_BEFORE_SLEEP: u32 = 120;
 const FADE_OUT_FRAMES: u32 = 90;
 
+fn filter_global_space(events: &mut Vec<egui::Event>, editing: bool) {
+    // BUGLOG #26: the window handles Space unless a text widget owns it.
+    if !editing {
+        events.retain(|event| !matches!(event,
+            egui::Event::Key { key: egui::Key::Space, .. }));
+    }
+}
+
+fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
+    if max_fps < 0 { 0.0 }
+    else if max_fps > 0 { max_fps as f64 }
+    else if monitor_hz > 0.0 { monitor_hz }
+    else { 60.0 }
+}
+
+fn owns_navigation(key: &winit::keyboard::Key, focused: Option<egui::Id>,
+                   scope: Option<egui::Id>, popup: bool) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight
+        | NamedKey::ArrowUp | NamedKey::ArrowDown))
+        && (popup || (focused.is_some() && focused != scope))
+}
+
+fn geometry_settled(since: &mut Option<Instant>, matches: bool, now: Instant) -> bool {
+    if !matches { *since = None; return false; }
+    now.duration_since(*since.get_or_insert(now)) >= Duration::from_millis(240)
+}
+
 /// PHOSPHOR_GEOM_LOG=1 — trace every window-geometry decision to
 /// stderr. WM races are invisible to Xvfb receipts and one-shot
 /// timing guesses always lose (BUGLOG #9/#10 era law): when a
@@ -125,6 +153,25 @@ struct Graphics {
     egui_renderer: egui_wgpu::Renderer,
     scope_gpu: Option<GpuRenderer>,
     scope_cpu: Option<CpuScope>,
+    presented_size: Option<winit::dpi::PhysicalSize<u32>>,
+}
+
+impl Graphics {
+    fn apply_surface_size(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 { return; }
+        self.presented_size = None;
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.device, &self.config);
+        self.window.request_redraw();
+    }
+
+    fn request_size(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        // Wayland can apply synchronously without emitting Resized (BUGLOG #29).
+        if let Some(applied) = self.window.request_inner_size(size) {
+            self.apply_surface_size(applied);
+        }
+    }
 }
 
 /// The context menu as a real OS-level popup window: it can be
@@ -155,6 +202,8 @@ struct MenuPopup {
     content_rect: egui::Rect,
     /// Last cursor position over the popup, egui points.
     last_cursor: Option<egui::Pos2>,
+    takes_focus: bool,
+    had_focus: bool,
 }
 
 impl MenuPopup {
@@ -189,7 +238,24 @@ struct GeometryGoal {
     size: winit::dpi::PhysicalSize<u32>,
     position: Option<winit::dpi::PhysicalPosition<i32>>,
     deadline: Instant,
+    response_deadline: Option<Instant>,
     last_apply: Instant,
+    settled_since: Option<Instant>,
+}
+
+impl GeometryGoal {
+    fn observe_resize(&mut self, size: winit::dpi::PhysicalSize<u32>, now: Instant) {
+        if size != self.size {
+            self.settled_since = None;
+            // A delayed first configure must leave time for a corrective request.
+            self.response_deadline.get_or_insert(
+                (now + Duration::from_millis(1200)).min(self.deadline));
+        }
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        now >= self.response_deadline.unwrap_or(self.deadline)
+    }
 }
 
 /// The shared font stack (IBM Plex + JetBrains Mono + the icon
@@ -451,7 +517,9 @@ pub struct Shell {
     /// a restyle job is in flight: keep the redraw loop ticking until
     /// its frame publishes (the idle early-out would otherwise strand
     /// the freshly composited frame in the worker's mailbox)
-    raster_restyle_pending: bool,
+    raster_restyle_pending: Option<u64>,
+    raster_generation: u64,
+    scope_focus_id: Option<egui::Id>,
     /// the live context-menu popup window (None = no menu open)
     menu_popup: Option<MenuPopup>,
     /// a right-click asked for the menu at this GLOBAL position —
@@ -651,7 +719,9 @@ impl Shell {
             geometry_goal: None,
             mini_pending: None,
             raster_style_stamp: None,
-            raster_restyle_pending: false,
+            raster_restyle_pending: None,
+            raster_generation: 0,
+            scope_focus_id: None,
             menu_popup: None,
             menu_popup_spawn: None,
             workarea_cache: None,
@@ -749,8 +819,10 @@ impl Shell {
                 size: window.inner_size(),
                 position: Some(winit::dpi::PhysicalPosition::new(
                     x as i32, y as i32)),
-                deadline: Instant::now() + Duration::from_millis(1200),
+                deadline: Instant::now() + Duration::from_secs(5),
+                response_deadline: None,
                 last_apply: Instant::now(),
+                settled_since: None,
             });
         }
 
@@ -853,6 +925,7 @@ impl Shell {
         let mut graphics = Graphics {
             window, surface, instance, adapter, device, queue, config,
             egui_ctx, egui_state, egui_renderer, scope_gpu, scope_cpu,
+            presented_size: None,
         };
         self.apply_render_settings(&mut graphics);
         self.graphics = Some(graphics);
@@ -1231,7 +1304,8 @@ impl Shell {
                 UiAction::MiniSizePreset(size) => {
                     self.settings.mini_size = size.clamp(140, 1000);
                     if self.is_mini {
-                        let _ = graphics.window.request_inner_size(
+                        self.chrome_dirty = true;
+                        graphics.request_size(
                             winit::dpi::PhysicalSize::new(
                                 self.settings.mini_size as u32,
                                 self.settings.mini_size as u32));
@@ -1806,7 +1880,7 @@ impl Shell {
             return;
         }
         self.is_mini = enable;
-        let window = &graphics.window;
+        let window = graphics.window.clone();
         // our direct set_cursor calls (mini resize hints) bypass
         // egui_winit's cursor cache — a stale NwResize survived every
         // mode switch ("the cursor gets very messed up", BUGLOG #19)
@@ -1842,7 +1916,7 @@ impl Shell {
             }
             let size = self.settings.mini_size.clamp(140, 1000) as u32;
             let goal_size = winit::dpi::PhysicalSize::new(size, size);
-            let _ = window.request_inner_size(goal_size);
+            graphics.request_size(goal_size);
             self.geometry_goal = Some(GeometryGoal {
                 size: goal_size,
                 position: match (self.settings.mini_x,
@@ -1852,8 +1926,10 @@ impl Shell {
                             x as i32, y as i32)),
                     _ => None,
                 },
-                deadline: Instant::now() + Duration::from_millis(1200),
+                deadline: Instant::now() + Duration::from_secs(5),
+                response_deadline: None,
                 last_apply: Instant::now(),
+                settled_since: None,
             });
             geom_log!("mini-enter goal: {size}x{size} at {:?},{:?}",
                       self.settings.mini_x, self.settings.mini_y);
@@ -1888,7 +1964,7 @@ impl Shell {
                     None,
                 ));
             let (size, position) = restored;
-            let _ = window.request_inner_size(size);
+            graphics.request_size(size);
             if let Some(position) = position {
                 window.set_outer_position(position);
             }
@@ -1899,8 +1975,10 @@ impl Shell {
             self.geometry_goal = Some(GeometryGoal {
                 size,
                 position,
-                deadline: Instant::now() + Duration::from_millis(1200),
+                deadline: Instant::now() + Duration::from_secs(5),
+                response_deadline: None,
                 last_apply: Instant::now(),
+                settled_since: None,
             });
             geom_log!("mini-leave goal: {}x{} at {position:?} \
                        (mini spot persisted {:?},{:?})",
@@ -2016,6 +2094,8 @@ impl Shell {
             .unwrap_or((graphics.config.width, graphics.config.height));
         graphics.scope_gpu = None;
         graphics.scope_cpu = None;
+        self.raster_style_stamp = None;
+        self.raster_restyle_pending = None;
         match self.renderer_choice {
             RendererChoice::Gpu => {
                 // Reuse the surface's own adapter: the device/queue
@@ -2081,6 +2161,8 @@ impl Shell {
             return;
         };
         let window = std::sync::Arc::new(window);
+        use winit::platform::wayland::WindowExtWayland;
+        let takes_focus = window.xdg_toplevel().is_some();
         let Ok(surface) =
             graphics.instance.create_surface(window.clone())
         else { return };
@@ -2091,9 +2173,8 @@ impl Shell {
             .into_iter()
             .find(|mode| capabilities.alpha_modes.contains(mode))
             .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
-        let format = capabilities.formats.iter().copied()
-            .find(|format| !format.is_srgb())
-            .unwrap_or(capabilities.formats[0]);
+        // BUGLOG #25: secondary surfaces need the same feature check as the main one.
+        let format = select_surface_format(&capabilities.formats, graphics.device.features());
         // Same ladder as the main surface: a Fifo popup present BLOCKS
         // this (shared) thread until the popup's vblank — serialized
         // behind the scope's own present, it halved the live frame
@@ -2133,6 +2214,8 @@ impl Shell {
             next_frame: None,
             content_rect: egui::Rect::NOTHING,
             last_cursor: None,
+            takes_focus,
+            had_focus: false,
         });
         self.context_menu_open = true;
         self.close_menu_request = false;
@@ -2544,13 +2627,7 @@ impl Shell {
     /// the monitor's refresh (v3's meaning), else the user's cap.
     /// Returns 0.0 for "no deadline pacing".
     fn cap_hz(&self) -> f64 {
-        if self.settings.max_fps < 0 {
-            0.0
-        } else if self.settings.max_fps > 0 {
-            self.settings.max_fps as f64
-        } else {
-            self.monitor_hz
-        }
+        frame_cap(self.settings.max_fps, self.monitor_hz)
     }
 
     /// One tick of the loop (the v3 tick callback's shape: drain,
@@ -2584,7 +2661,7 @@ impl Shell {
             let refresh = graphics.window.current_monitor()
                 .or_else(|| graphics.window.primary_monitor())
                 .and_then(|monitor| monitor.refresh_rate_millihertz());
-            if let Some(millihertz) = refresh {
+            if let Some(millihertz) = refresh.filter(|hz| *hz > 0) {
                 self.monitor_hz = millihertz as f64 / 1000.0;
                 eprintln!("phosphor: pacing at {:.1} Hz (monitor)",
                           self.monitor_hz);
@@ -3069,7 +3146,9 @@ impl Shell {
                 // without any cross-thread settings plumbing.
                 let fraction =
                     self.settings.cairo_resolution.clamp(0.25, 1.0);
+                self.raster_generation = self.raster_generation.wrapping_add(1);
                 cpu.worker.submit(crate::raster_worker::RasterJob {
+                    generation: self.raster_generation,
                     segments: segments.to_vec(),
                     width: trace_w as usize,
                     height: trace_h as usize,
@@ -3112,9 +3191,11 @@ impl Shell {
                 self.raster_style_stamp = Some(style);
             } else if self.raster_style_stamp != Some(style) {
                 self.raster_style_stamp = Some(style);
-                self.raster_restyle_pending = true;
+                self.raster_generation = self.raster_generation.wrapping_add(1);
+                self.raster_restyle_pending = Some(self.raster_generation);
                 if let Some(cpu) = graphics.scope_cpu.as_mut() {
                     cpu.worker.submit(crate::raster_worker::RasterJob {
+                        generation: self.raster_generation,
                         segments: Vec::new(),
                         width: trace_w as usize,
                         height: trace_h as usize,
@@ -3139,8 +3220,8 @@ impl Shell {
             // pending clears on the restyle's OWN frame (or on any
             // advancing frame — its job carried the fresh style); a
             // stale pre-restyle frame must not end the loop early
-            if frame.restyle || advancing {
-                self.raster_restyle_pending = false;
+            if (frame.restyle && self.raster_restyle_pending == Some(frame.generation)) || advancing {
+                self.raster_restyle_pending = None;
             }
             cpu.frame_size = (frame.width, frame.height);
             cpu.raster_ms = Some(frame.raster_ms);
@@ -3159,8 +3240,11 @@ impl Shell {
         }
 
         // ---- egui chrome ----
-        let raw_input = graphics.egui_state
+        let mut raw_input = graphics.egui_state
             .take_egui_input(&graphics.window);
+        let editing = graphics.egui_ctx.memory(|m| m.focused())
+            .is_some_and(|id| self.text_focus_ids.contains(&id));
+        filter_global_space(&mut raw_input.events, editing);
         let cpu_texture_id =
             graphics.scope_cpu.as_ref()
                 .and_then(|c| c.texture.as_ref().map(|t| t.id()));
@@ -3181,10 +3265,23 @@ impl Shell {
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
-                egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+                egui::TopBottomPanel::top("toolbar")
+                    .frame(egui::Frame::NONE
+                        .fill(self.active_palette.surface)
+                        .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 })
+                        .stroke(egui::Stroke::new(1.0, self.active_palette.line)))
+                    .show(ctx, |ui| {
                     self.ui_toolbar(ui);
                     self.ui_sliders(ui);
                     self.ui_transport(ui);
+                    let status = if self.status_line == "idle" {
+                        "Ready · choose a source or open audio (O)"
+                    } else if self.status_line.starts_with("scoping device:") {
+                        "Listening to the selected source"
+                    } else { &self.status_line };
+                    ui.add(egui::Label::new(egui::RichText::new(status)
+                        .small().color(self.active_palette.muted)).truncate())
+                        .on_hover_text(&self.status_line);
                 });
                 self.ui_settings_panel(ctx);
             }
@@ -3211,6 +3308,7 @@ impl Shell {
                 let scope_response = ui.interact(
                     scope_rect_out, ui.id().with("scope"),
                     egui::Sense::click_and_drag());
+                self.scope_focus_id = Some(scope_response.id);
                 self.scope_hovered = scope_response.hovered();
                 // right-click summons the NATIVE menu popup — a real
                 // OS window that expands past the scope's edges in
@@ -3478,16 +3576,8 @@ impl Shell {
         });
         self.scope_rect = scope_rect_out;
 
-        // Focus hygiene: only registered text widgets may HOLD focus —
-        // egui buttons keep focus after a click, and gating shortcuts
-        // on that killed them all (the wave-2.5 root fix).
-        egui_ctx.memory_mut(|memory| {
-            if let Some(id) = memory.focused()
-                && !self.text_focus_ids.contains(&id)
-            {
-                memory.surrender_focus(id);
-            }
-        });
+        // BUGLOG #26: retain button focus for Tab/Enter navigation.
+        // The text-only shortcut gate already keeps global hotkeys available.
         // Honor egui's requested follow-up paints (press/release
         // visuals, hover fades) — without this, chrome only repainted
         // on new input while the scope was quiet-asleep ("laggy").
@@ -3593,12 +3683,16 @@ impl Shell {
         graphics.queue.submit([encoder.finish()]);
         graphics.window.pre_present_notify();
         frame.present();
+        graphics.presented_size = Some(winit::dpi::PhysicalSize::new(
+            graphics.config.width, graphics.config.height));
         // a restyle frame is still baking in the worker: keep the
         // redraw loop alive past the idle early-out until it lands
         // (bounded by one raster's duration)
-        if self.raster_restyle_pending {
+        if self.raster_restyle_pending.is_some() {
             self.chrome_dirty = true;
-            graphics.window.request_redraw();
+            // BUGLOG #27: poll the worker without an uncapped GPU redraw loop.
+            let due = Instant::now() + Duration::from_millis(16);
+            self.next_frame_due = Some(self.next_frame_due.map_or(due, |d| d.min(due)));
         }
         true
     }
@@ -3662,9 +3756,17 @@ impl ApplicationHandler<()> for Shell {
                         self.close_menu_popup();
                     }
                 }
-                // NOT Focused(false): an override-redirect popup never
-                // HOLDS focus — winit reports false at creation, which
-                // killed the menu one frame in
+                WindowEvent::Focused(true) => popup.had_focus = true,
+                WindowEvent::Focused(false) if popup.takes_focus && popup.had_focus => {
+                    self.close_menu_popup();
+                }
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state == winit::event::ElementState::Pressed
+                        && event.logical_key == winit::keyboard::Key::Named(
+                            winit::keyboard::NamedKey::Escape) => {
+                    self.close_menu_popup();
+                }
+                // X11 override-redirect popups never hold focus (BUGLOG #10).
                 WindowEvent::CloseRequested => {
                     self.close_menu_popup();
                 }
@@ -3672,6 +3774,8 @@ impl ApplicationHandler<()> for Shell {
             }
             return;
         }
+        // A destroyed popup can still have queued events. They are not main-window events.
+        if self.graphics.as_ref().is_none_or(|g| g.window.id() != id) { return; }
         if let Some(graphics) = self.graphics.as_mut() {
             let response = graphics.egui_state
                 .on_window_event(&graphics.window, &event);
@@ -3690,7 +3794,8 @@ impl ApplicationHandler<()> for Shell {
         // handled in their own arm — the dismiss press must also NOT
         // start a WM drag there.
         if self.menu_popup.is_some()
-            && (matches!(event, WindowEvent::Focused(false))
+            && ((matches!(event, WindowEvent::Focused(false))
+                    && self.menu_popup.as_ref().is_some_and(|popup| !popup.takes_focus))
                 || (!self.is_mini
                     && matches!(
                         event,
@@ -3710,17 +3815,19 @@ impl ApplicationHandler<()> for Shell {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
+                if size.width > 0 && size.height > 0
+                    && let Some(goal) = self.geometry_goal.as_mut()
+                {
+                    goal.observe_resize(size, Instant::now());
+                }
                 if let Some(graphics) = self.graphics.as_mut() {
-                    graphics.config.width = size.width.max(1);
-                    graphics.config.height = size.height.max(1);
-                    graphics.surface.configure(&graphics.device,
-                                               &graphics.config);
+                    graphics.apply_surface_size(size);
                     // chrome MUST repaint even while quiet-asleep, or
                     // freshly exposed regions present as black bands
                     self.chrome_dirty = true;
                     graphics.window.request_redraw();
                 }
-                geom_log!("Resized({}x{}) mini={} entering={} goal={}",
+                geom_log!("Resized({}x{}) window={id:?} mini={} entering={} goal={}",
                           size.width, size.height, self.is_mini,
                           self.mini_entering.is_some_and(|t| {
                               t.elapsed() < Duration::from_millis(400)
@@ -3960,7 +4067,12 @@ impl ApplicationHandler<()> for Shell {
                 // re-toggled the mini 7 ms after the real press —
                 // "pressing M does nothing / the window flashes"
                 // (BUGLOG #11; receipted live on nested Muffin).
-                if !editing && !escape_owned_by_popup && !is_synthetic
+                let widget_navigation = self.graphics.as_ref().is_some_and(|g| {
+                    let focused = g.egui_ctx.memory(|m| m.focused());
+                    owns_navigation(&event.logical_key, focused,
+                        self.scope_focus_id, egui::Popup::is_any_open(&g.egui_ctx))
+                });
+                if !editing && !widget_navigation && !escape_owned_by_popup && !is_synthetic
                     && event.state == winit::event::ElementState::Pressed
                 {
                     match self.handle_key(&event.logical_key) {
@@ -4127,12 +4239,13 @@ impl ApplicationHandler<()> for Shell {
         // the WM actually delivers it (positions within 8 px — frame
         // insets shift outer coords; sizes exact)
         if let Some(goal) = self.geometry_goal.as_mut()
-            && let Some(graphics) = &self.graphics
+            && let Some(graphics) = &mut self.graphics
         {
             let now = Instant::now();
             let size_ok = {
                 let size = graphics.window.inner_size();
-                size == goal.size
+                size == goal.size && graphics.config.width == size.width
+                    && graphics.config.height == size.height
             };
             let position_ok = goal.position.is_none_or(|want| {
                 graphics.window.outer_position().is_ok_and(|have| {
@@ -4140,10 +4253,12 @@ impl ApplicationHandler<()> for Shell {
                         && (have.y - want.y).abs() <= 8
                 })
             });
-            if (size_ok && position_ok) || now >= goal.deadline {
-                geom_log!("goal done: size_ok={size_ok} pos_ok={} \
+            let settled = geometry_settled(&mut goal.settled_since,
+                size_ok && position_ok && graphics.presented_size == Some(goal.size), now);
+            if settled || goal.expired(now) {
+                geom_log!("goal ended: size_ok={size_ok} pos_ok={} \
                            expired={} outer {:?} inner {:?}",
-                          position_ok, now >= goal.deadline,
+                          position_ok, goal.expired(now),
                           graphics.window.outer_position().ok(),
                           graphics.window.inner_size());
                 self.geometry_goal = None;
@@ -4159,8 +4274,8 @@ impl ApplicationHandler<()> for Shell {
                           graphics.window.outer_position().ok(),
                           graphics.window.inner_size());
                 if !size_ok {
-                    let _ = graphics.window
-                        .request_inner_size(goal.size);
+                    graphics.request_size(goal.size);
+                    self.chrome_dirty = true;
                 }
                 if !position_ok && let Some(position) = goal.position {
                     graphics.window.set_outer_position(position);
@@ -4220,13 +4335,14 @@ impl ApplicationHandler<()> for Shell {
                     Instant::now() + Duration::from_millis(180));
             } else {
                 self.mini_settle = None;
-                if let Some(graphics) = self.graphics.take() {
+                if let Some(mut graphics) = self.graphics.take() {
                     // square first (a corner/edge drag may have skewed
                     // it), then snap to the work-area edges — ONE of
                     // each, now that the drag has truly ended
                     if let Some(side) = self.mini_resquare.take() {
                         geom_log!("settle re-square to {side}");
-                        let _ = graphics.window.request_inner_size(
+                        self.chrome_dirty = true;
+                        graphics.request_size(
                             winit::dpi::PhysicalSize::new(
                                 side as u32, side as u32));
                     }
@@ -4411,6 +4527,30 @@ mod tests {
     use std::time::Duration;
     use winit::window::ResizeDirection as R;
 
+    #[test]
+    fn unknown_monitor_refresh_does_not_mean_unlimited_work() {
+        assert_eq!(super::frame_cap(0, 0.0), 60.0);
+        assert_eq!(super::frame_cap(0, 144.0), 144.0);
+        assert_eq!(super::frame_cap(30, 144.0), 30.0);
+        assert_eq!(super::frame_cap(-1, 144.0), 0.0);
+    }
+
+    #[test]
+    fn global_space_does_not_also_activate_a_focused_button() {
+        let key = |key| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let original = vec![key(egui::Key::Space), key(egui::Key::Enter), key(egui::Key::Tab)];
+        let mut events = original.clone();
+        super::filter_global_space(&mut events, false);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], egui::Event::Key { key: egui::Key::Enter, .. }));
+        let mut editing = original;
+        super::filter_global_space(&mut editing, true);
+        assert_eq!(editing.len(), 3);
+    }
+
     // A representative mini window; the corners are 26 px boxes and the
     // edges an 8 px margin.
     const W: f64 = 400.0;
@@ -4424,6 +4564,60 @@ mod tests {
         assert_eq!(mini_resize_zone(399.0, 399.0, W, H), Some(R::SouthEast));
         // exactly on the 26 px corner boundary still counts as corner
         assert_eq!(mini_resize_zone(26.0, 26.0, W, H), Some(R::NorthWest));
+    }
+
+    #[test]
+    fn geometry_completion_waits_through_late_configure_corrections() {
+        let now = std::time::Instant::now();
+        let mut since = None;
+        assert!(!super::geometry_settled(&mut since, true, now));
+        assert!(!super::geometry_settled(&mut since, false, now + Duration::from_millis(80)));
+        assert!(!super::geometry_settled(&mut since, true, now + Duration::from_millis(120)));
+        assert!(!super::geometry_settled(&mut since, true, now + Duration::from_millis(300)));
+        assert!(super::geometry_settled(&mut since, true, now + Duration::from_millis(360)));
+    }
+
+    #[test]
+    fn delayed_first_resize_gets_one_bounded_correction_window() {
+        let now = std::time::Instant::now();
+        let target = winit::dpi::PhysicalSize::new(480, 640);
+        let wrong = winit::dpi::PhysicalSize::new(276, 276);
+        let mut goal = super::GeometryGoal {
+            size: target, position: None,
+            deadline: now + Duration::from_secs(5),
+            response_deadline: None, last_apply: now,
+            settled_since: Some(now),
+        };
+        let delayed = now + Duration::from_millis(2136);
+        goal.observe_resize(wrong, delayed);
+        assert!(!goal.expired(delayed));
+        assert!(goal.settled_since.is_none());
+        let deadline = goal.response_deadline;
+        goal.observe_resize(wrong, delayed + Duration::from_millis(1000));
+        assert_eq!(goal.response_deadline, deadline);
+        assert!(goal.expired(delayed + Duration::from_millis(1200)));
+        goal.response_deadline = None;
+        goal.observe_resize(wrong, now + Duration::from_millis(4900));
+        assert_eq!(goal.response_deadline, Some(goal.deadline));
+        assert!(goal.expired(now + Duration::from_secs(5)));
+        goal.response_deadline = None;
+        goal.observe_resize(target, delayed);
+        assert!(goal.response_deadline.is_none());
+        assert!(goal.expired(now + Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn focused_controls_own_arrows_but_not_global_shortcuts() {
+        use winit::keyboard::{Key, NamedKey};
+        let scope = Some(egui::Id::new("scope"));
+        let slider = Some(egui::Id::new("gain"));
+        let arrow = Key::Named(NamedKey::ArrowRight);
+        assert!(super::owns_navigation(&arrow, slider, scope, false));
+        assert!(super::owns_navigation(&arrow, None, scope, true));
+        assert!(!super::owns_navigation(&arrow, scope, scope, false));
+        assert!(!super::owns_navigation(&arrow, None, scope, false));
+        assert!(!super::owns_navigation(&Key::Character("m".into()), slider, scope, false));
+        assert!(!super::owns_navigation(&Key::Named(NamedKey::Space), slider, scope, false));
     }
 
     #[test]

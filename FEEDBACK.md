@@ -39,3 +39,14 @@ Rules:
 - 2026-07-27 [bugfix] Phosphor's window "disappears for seemingly no reason" mid-session (Ben, via Greenhouse). Root cause: the Wayland surface offers Rgba16Unorm first on RADV, and the non-sRGB surface-format preference selected it; egui then built its pipeline against a 16-bit-norm target requiring TEXTURE_FORMAT_16BIT_NORM, a device feature never requested, so create_render_pipeline panicked. Fixed by only selecting surface formats whose required_features the device actually has.
 - 2026-09-05 [ask] Add shared audio preflight validation so invalid mobile folder entries fail before replacing the audible source. Preserve desktop behavior and version.
 - 2026-09-05 [ask] Verify existing shared playback events for the mobile metadata repair: path-bearing TrackStarted follows ready metadata, failed open never reports a start, and explicit stop never reports natural end. Keep shared runtime behavior and desktop version unchanged.
+- 2026-09-05 [ask] Inspect this directory as the Phosphor desktop application.
+- 2026-09-05 [claim] Another Jcode session is working on the mobile application. Preserve that session's work.
+- 2026-09-05 [ask] Autonomously improve the desktop application.
+- 2026-09-05 [ask] Test the desktop application and find and fix edge-case bugs.
+- 2x 2026-09-05 [ui] Refine the desktop application's design. Ben repeated that the UI needs design touch-ups.
+- 2026-09-05 [ask] Improve desktop application performance.
+- 2026-09-05 [ask] Integrate Phosphor into Ben's desktop environment.
+- 2026-09-05 [ask] Use deeper control and inspection of the desktop UI during this improvement work.
+- 2026-09-05 [ask] Improve or create a computer-use skill for that deeper UI control.
+- 2026-09-05 [ask] Spend time investigating available UI-control mechanisms and continue autonomously.
+- 2026-09-05 [ask] Save this standing rule: agents may always launch and use Ben's Spotify through Thorium or the desktop app without separate launch/use approval.

@@ -1,5 +1,19 @@
 # Handoff — next session starts here
 
+## Desktop local hardening build (September 5, 2026)
+
+The desktop refinement is installed locally. Version remains 4.7.4 to preserve the concurrent mobile boundary.
+This is not a new public release. Published package assets remain untouched.
+
+The changes cover responsive instrument controls, local transport seeking, effective AUTO readouts, visible keyboard focus,
+native popup compatibility, paced CPU restyles, CLI subprocess cleanup, and bounded native mini restoration.
+The new `desktop-ui` skill and PATH helper provide scoped screenshots and actual Wayland pointer, drag, and keyboard input.
+Concourse discovers the helper. The computer-use skill links to it and records the standing Spotify permission.
+
+Read [the validation report](docs/dev/DESKTOP-VALIDATION.md) for checks, installed hashes, rollback, and limits.
+[Remaining verification](docs/SERIOUS-TODOS.md) distinguishes unit coverage from missing native or hardware checks.
+The existing public release history below is historical, not the identity of this local build.
+
 ## v4.7.3 SHIPPED (August 1, 2026 — native Wayland surface repair)
 
 The workspace and package metadata now report 4.7.3. BUGLOG #21 owns the AMD/RADV
