@@ -88,12 +88,18 @@ pub fn linked_player(players: &[ExternalPlayer], app_key: Option<&str>)
 /// The now-playing overlay does NOT use this — it always follows the
 /// beam via `linked_player`.
 pub fn transport_player(players: &[ExternalPlayer], app_key: Option<&str>,
-                        local_track_loaded: bool) -> Option<ExternalPlayer>
+                        local_track_loaded: bool, last_bus: Option<&str>) -> Option<ExternalPlayer>
 {
     if local_track_loaded {
         return None;
     }
-    linked_player(players, app_key)
+    linked_player(players, app_key).or_else(|| {
+        // BUGLOG #31: pausing whole-output capture must leave a resume button.
+        // Keep only the previously linked bus, never an arbitrary idle player.
+        if app_key.is_some() { return None; }
+        players.iter().find(|player| Some(player.bus_name.as_str()) == last_bus
+            && matches!(player.status.as_str(), "Paused" | "Stopped")).cloned()
+    })
 }
 
 pub fn spawn(notify_enabled: bool) -> Option<MprisClientHandle> {
@@ -323,21 +329,43 @@ mod tests {
     }
 
     #[test]
+    fn whole_output_keeps_only_its_last_player_when_paused_or_stopped() {
+        let mut spotify = player("Spotify", "spotify", "Paused");
+        let last = spotify.bus_name.clone();
+        let browser = player("Browser", "browser", "Paused");
+        for status in ["Paused", "Stopped"] {
+            spotify.status = status.into();
+            let roster = vec![browser.clone(), spotify.clone()];
+            assert_eq!(transport_player(&roster, None, false, Some(&last))
+                .unwrap().bus_name, last);
+            assert!(linked_player(&roster, None).is_none(), "overlay still follows audible players");
+            assert!(transport_player(&roster, None, true, Some(&last)).is_none());
+            assert!(transport_player(&roster, Some("missing"), false, Some(&last)).is_none());
+            assert!(transport_player(&roster, None, false, None).is_none());
+        }
+        assert!(transport_player(std::slice::from_ref(&browser), None, false, Some(&last)).is_none(),
+            "a disappeared bus must not hand control to an unrelated paused player");
+        let playing = player("Other", "other", "Playing");
+        assert_eq!(transport_player(&[spotify, playing.clone()], None, false, Some(&last))
+            .unwrap().bus_name, playing.bus_name, "audible player wins over remembered pause");
+    }
+
+    #[test]
     fn loaded_local_track_owns_the_transport() {
         // BUGLOG #17: scoping Spotify while a local file sits paused
         // must NOT hand the transport to Spotify — the paused file
         // became unreachable ("no sound on local playback").
         let roster = vec![player("Spotify", "spotify", "Playing")];
         // deck loaded → the local track keeps the controls, every face:
-        assert!(transport_player(&roster, Some("spotify"), true).is_none());
-        assert!(transport_player(&roster, None, true).is_none(),
+        assert!(transport_player(&roster, Some("spotify"), true, None).is_none());
+        assert!(transport_player(&roster, None, true, None).is_none(),
                 "mix / whole-output capture must not hijack a loaded deck");
         // empty deck → the beam's player takes the controls (v4.0 law)
         assert_eq!(
-            transport_player(&roster, Some("spotify"), false)
+            transport_player(&roster, Some("spotify"), false, None)
                 .unwrap().identity,
             "Spotify");
-        assert_eq!(transport_player(&roster, None, false)
+        assert_eq!(transport_player(&roster, None, false, None)
                        .unwrap().identity,
                    "Spotify");
     }

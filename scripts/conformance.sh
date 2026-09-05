@@ -10,8 +10,8 @@
 # Prints a ledger on a TTY, one envelope when piped or --json.
 # Exit: 0 all pass · 3 bad arguments · 4 one or more failed.
 #
-# Isolation: a private XDG_RUNTIME_DIR, so nothing here can talk to (or
-# quit) the scope Ben has open. This suite never starts a GUI.
+# Isolation: a private absent PHOSPHOR_CTL_SOCKET pins every client, so
+# no runtime or /tmp fallback can reach the scope Ben has open. This suite never starts a GUI.
 #
 # The spine is the same shape sysmon and sudoplz use. Vendored on
 # purpose rather than shared: a repo should never break because a
@@ -42,6 +42,11 @@ command -v jq >/dev/null 2>&1 || {
 
 run_root="$(mktemp -d /tmp/phosphor-conformance.XXXXXX)"
 export XDG_RUNTIME_DIR="${run_root}/run"
+export PHOSPHOR_CTL_SOCKET="${run_root}/absent.sock"
+export XDG_CONFIG_HOME="${run_root}/config"
+export PHOSPHOR_NO_SINGLE_INSTANCE=1
+export DISPLAY="${run_root}/absent-display"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
 mkdir -p "${XDG_RUNTIME_DIR}"
 chmod 700 "${XDG_RUNTIME_DIR}"
 cleanup() { rm -rf "${run_root}"; }
@@ -80,7 +85,7 @@ on_tty() { script -qec "$*" /dev/null 2>/dev/null; }
 
 expect_exit() { # want -- command...
   local want="$1"; shift
-  "$@" >/dev/null 2>&1
+  timeout --kill-after=2s 15s "$@" >/dev/null 2>&1
   local got=$?
   [ "${got}" = "${want}" ] || { printf 'wanted %s got %s from: %s' "${want}" "${got}" "$*"; return 1; }
 }
@@ -131,7 +136,7 @@ c3() {
 # ── C4 · every error carries an actionable fix ───────────────────────
 c4() {
   local bad=""
-  for provocation in "ctl" "ctl nonsuchverb" "kit validate /nonexistent.phoskit" "kit"; do
+  for provocation in "ctl" "ctl nonsuchverb" "kit validate /nonexistent.phoskit" "kit" "render" "bench --seconds 0" "probe --nonsuchflag" "tap --socket"; do
     local out fix
     out="$(${bin} ${provocation} 2>/dev/null)"
     fix="$(jq -r '.fix // ""' <<<"${out}" 2>/dev/null)"
@@ -151,10 +156,17 @@ c5() {
   expect_exit 3 ${bin} --nonsuchflag                 >/dev/null || bad="${bad} [bad-flag]"
   expect_exit 3 ${bin} ctl                           >/dev/null || bad="${bad} [ctl-bare]"
   expect_exit 3 ${bin} kit validate /nonexistent.phoskit >/dev/null || bad="${bad} [kit-missing-file]"
+  expect_exit 3 ${bin} render                       >/dev/null || bad="${bad} [render-bare]"
+  expect_exit 3 ${bin} bench --seconds 0            >/dev/null || bad="${bad} [bench-zero]"
+  expect_exit 3 ${bin} probe --nonsuchflag           >/dev/null || bad="${bad} [probe-bad-flag]"
+  expect_exit 3 ${bin} tap --frames 1                >/dev/null || bad="${bad} [tap-unsupported-frames]"
   # `tap` with nothing running is the standard's unavailable case
-  expect_exit 2 ${bin} tap --frames 1                >/dev/null || bad="${bad} [tap-while-down]"
+  expect_exit 2 ${bin} tap                >/dev/null || bad="${bad} [tap-while-down]"
+  printf 'not audio\n' >"${run_root}/invalid.wav"
+  expect_exit 4 ${bin} render "${run_root}/invalid.wav" "${run_root}/invalid.mp4" \
+    --renderer cpu --size 32x32 --rate 48000 >/dev/null || bad="${bad} [render-runtime]"
   [ -z "${bad}" ] || { printf 'exit-code drift:%s' "${bad}"; return 1; }
-  printf '0 ok · 2 unavailable · 3 bad args all provoked and correct'
+  printf '0 ok · 2 unavailable · 3 bad args · 4 runtime failure all provoked and correct'
 }
 
 # ── C5b · a typo must never reach the GUI ────────────────────────────
@@ -173,8 +185,11 @@ c5b() {
   # but a real file must still be treated as a file, not a typo
   local probe_file="${run_root}/exists.wav"
   : >"${probe_file}"
-  "${bin}" "${probe_file}" --exit-after 0 >/dev/null 2>&1
-  [ $? = 3 ] && bad="${bad} [existing-file-rejected-as-typo]"
+  # A bad option stops before window creation. Its error proves that the
+  # existing file reached the GUI argument parser, not the unknown-verb branch.
+  out="$(timeout --kill-after=2s 15s "${bin}" "${probe_file}" --nonsuchflag 2>&1)"; code=$?
+  [ "${code}" = "3" ] || bad="${bad} [existing-file-exit-${code}]"
+  grep -qi "unknown option" <<<"${out}" || bad="${bad} [existing-file-rejected-as-typo]"
   [ -z "${bad}" ] || { printf 'typo handling:%s' "${bad}"; return 1; }
   printf 'a typo exits 3 with usage and never reaches the window'
 }
@@ -294,7 +309,7 @@ check C1  "envelope on every one-shot, schema included (R5)"    c1
 check C2  "ts is ISO-8601 with a UTC offset (R1)"               c2
 check C3  "the version is real everywhere (R2)"                 c3
 check C4  "every error carries an actionable fix"               c4
-check C5  "exit codes 0/2/3 provoked and correct (R4)"          c5
+check C5  "exit codes 0/2/3/4 provoked and correct (R4)"        c5
 check C5b "a typo exits 3 and never reaches the GUI"            c5b
 check C6  "isatty auto-switch, both directions"                 c6
 check C7  "--json forces the envelope on a tty"                 c7

@@ -7,7 +7,7 @@
 //! postcards decode via their 256-byte header exactly like v3
 //! (`-skip_initial_bytes 256 -f s16le`).
 //!
-//! Exit contract: 0 success · 2 usage · 3 invalid input content ·
+//! Exit contract: 0 success · 2 unavailable · 3 invalid arguments ·
 //! 4 I/O or pipeline failure. No fallback paths: if the GPU renderer
 //! cannot initialize, that is an error, not a silent CPU downgrade.
 
@@ -20,6 +20,7 @@ use phosphor_dsp::{Computer, KitOp, Mode};
 use phosphor_proto::{phos, phoskit, settings::Settings};
 use phosphor_render_cpu::CpuRenderer;
 use phosphor_render_gpu::GpuRenderer;
+use crate::envelope::{wants_json, fail, ok_envelope, emit_json};
 
 pub const EXPORT_FPS: u32 = 60;
 
@@ -72,7 +73,7 @@ impl FrameSink {
 fn usage() -> String {
     "usage: phosphor render <input> <output.mp4> [--rate N] \
      [--renderer gpu|cpu] [--size WxH] [--dump-frame N:PATH] \
-     [--output json]".to_string()
+     [--output json|--json]".to_string()
 }
 
 pub fn parse_args(arguments: &[String]) -> Result<RenderArgs, String> {
@@ -80,7 +81,7 @@ pub fn parse_args(arguments: &[String]) -> Result<RenderArgs, String> {
     let mut rate = None;
     let mut renderer = RendererKind::Gpu;
     let mut size = None;
-    let mut json = false;
+    let json = wants_json(arguments);
     let mut dump_frame = None;
     let mut iterator = arguments.iter();
     while let Some(argument) = iterator.next() {
@@ -105,22 +106,34 @@ pub fn parse_args(arguments: &[String]) -> Result<RenderArgs, String> {
                              height.parse().map_err(|_| usage())?));
             }
             "--output" => {
-                json = matches!(iterator.next().map(String::as_str),
-                                Some("json"));
+                if iterator.next().map(String::as_str) != Some("json") {
+                    return Err("--output requires json".into());
+                }
             }
+            "--json" => {}
             "--dump-frame" => {
                 let value = iterator.next().ok_or_else(usage)?;
                 let (frame, path) = value.split_once(':')
                     .ok_or_else(usage)?;
+                if path.is_empty() {
+                    return Err("--dump-frame requires N:PATH with a nonempty path".into());
+                }
                 dump_frame = Some((frame.parse().map_err(|_| usage())?,
                                    PathBuf::from(path)));
             }
-            other if other.starts_with("--") => return Err(usage()),
+            other if other.starts_with('-') =>
+                return Err(format!("unknown argument: {other}")),
             _ => positional.push(argument.clone()),
         }
     }
     if positional.len() != 2 {
         return Err(usage());
+    }
+    if rate.is_some_and(|rate| rate < EXPORT_FPS) {
+        return Err(format!("--rate must be at least {EXPORT_FPS} Hz for 60 fps export"));
+    }
+    if size.is_some_and(|(w, h)| w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0) {
+        return Err("--size requires positive even dimensions for yuv420p encoding".into());
     }
     Ok(RenderArgs {
         input: PathBuf::from(&positional[0]),
@@ -196,6 +209,33 @@ pub(crate) fn stderr_tail(child: &mut Child) -> String {
     }
     text.trim().chars().rev().take(300).collect::<String>()
         .chars().rev().collect()
+}
+
+/// Drain concurrently: ffmpeg can fill stderr while its stdout waits for us.
+/// Retain a bounded tail rather than buffering every corrupt-input diagnostic.
+pub(crate) fn drain_stderr(child: &mut Child) -> std::thread::JoinHandle<String> {
+    let stderr = child.stderr.take();
+    std::thread::spawn(move || {
+        let mut tail = Vec::new();
+        if let Some(mut stderr) = stderr {
+            let mut buffer = [0; 4096];
+            while let Ok(count) = stderr.read(&mut buffer) {
+                if count == 0 { break; }
+                tail.extend_from_slice(&buffer[..count]);
+                if tail.len() > 1024 {
+                    tail.drain(..tail.len() - 1024);
+                }
+            }
+        }
+        String::from_utf8_lossy(&tail).trim().to_string()
+    })
+}
+
+pub(crate) fn stop_child(child: &mut Child) {
+    let _ = child.kill();
+    drop(child.stdout.take());
+    drop(child.stdin.take());
+    let _ = child.wait();
 }
 
 /// Computer from settings: mode/gain/beam-energy/kit — shared by the
@@ -350,36 +390,40 @@ fn write_ppm(path: &Path, rgba: &[u8], width: u32, height: u32)
     for pixel in rgba.chunks_exact(4) {
         out.write_all(&pixel[..3])?;
     }
-    Ok(())
+    out.flush()
 }
 
 pub fn run(arguments: &[String]) -> i32 {
     let args = match parse_args(arguments) {
         Ok(args) => args,
         Err(message) => {
-            eprintln!("{message}");
-            return 2;
+            return fail(wants_json(arguments), 3, &message, &usage());
         }
     };
-    if !args.input.exists() {
-        eprintln!("input not found: {}", args.input.display());
-        return 4;
+    if !args.input.is_file() {
+        return fail(args.json, 3,
+            &format!("input is not a file: {}", args.input.display()),
+            "pass an existing audio file: phosphor render INPUT OUTPUT.mp4");
     }
 
     let phos_header = match phos::read_header(&args.input) {
         Ok(header) => header,
         Err(error) => {
-            eprintln!("{error}");
-            return 3;
+            return fail(args.json, 3, &error.to_string(),
+                "use a valid audio file or regenerate the .phos postcard");
         }
     };
     let settings = Settings::load(&phosphor_proto::settings::default_path());
     let rate = args.rate.unwrap_or(settings.scope_sample_rate);
+    if rate < EXPORT_FPS {
+        return fail(args.json, 3, "sample rate is below the 60 fps export rate",
+            "set --rate to at least 60 Hz");
+    }
     let mode = match settings.display_mode.parse::<Mode>() {
         Ok(mode) => mode,
         Err(error) => {
-            eprintln!("{error}");
-            return 3;
+            return fail(args.json, 3, &error,
+                "set display_mode to a mode listed by phosphor schema");
         }
     };
     let (width, height) = args.size.unwrap_or_else(|| export_size(mode));
@@ -389,8 +433,8 @@ pub fn run(arguments: &[String]) -> i32 {
                              args.renderer) {
             Ok(pipeline) => pipeline,
             Err((code, message)) => {
-                eprintln!("{message}");
-                return code;
+                return fail(args.json, code, &message,
+                    "check renderer support or use --renderer cpu");
             }
         };
 
@@ -410,21 +454,25 @@ pub fn run(arguments: &[String]) -> i32 {
                                           &phos_arguments) {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("ffmpeg: {error}");
-            return 4;
+            return fail(args.json, 4, &format!("ffmpeg decode: {error}"),
+                "install ffmpeg and make it available on PATH");
         }
     };
+    let decode_diagnostics = drain_stderr(&mut decoder);
     let mut encoder = match spawn_encoder(&args.input, &args.output,
                                           width, height,
                                           &phos_arguments) {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("ffmpeg (encode): {error}");
-            return 4;
+            stop_child(&mut decoder);
+            let _ = decode_diagnostics.join();
+            return fail(args.json, 4, &format!("ffmpeg encode: {error}"),
+                "install ffmpeg and make it available on PATH");
         }
     };
 
-    let bytes_per_frame = (rate / EXPORT_FPS) as usize * 8;
+    let encode_diagnostics = drain_stderr(&mut encoder);
+    let bytes_per_frame = rate.div_ceil(EXPORT_FPS) as usize * 8;
     let mut buffer = vec![0u8; bytes_per_frame];
     let mut samples = vec![0f32; bytes_per_frame / 4];
     let mut decoder_out = decoder.stdout.take().expect("decoder stdout");
@@ -432,10 +480,24 @@ pub fn run(arguments: &[String]) -> i32 {
     let started = std::time::Instant::now();
     let mut frame_index: u64 = 0;
 
-    // read_exact error = trailing partial frame: done
-    while decoder_out.read_exact(&mut buffer).is_ok() {
-        for (slot, chunk) in samples.iter_mut()
-            .zip(buffer.chunks_exact(4)) {
+    let mut sample_phase = 0u64;
+    let mut encoder_closed = false;
+    let mut pipeline_error = None;
+    let mut dumped = false;
+    loop {
+        // Carry fractional samples so non-multiple-of-60 rates keep media time.
+        sample_phase += u64::from(rate);
+        let frame_samples = (sample_phase / u64::from(EXPORT_FPS)) as usize;
+        sample_phase %= u64::from(EXPORT_FPS);
+        let bytes = &mut buffer[..frame_samples * 8];
+        if let Err(error) = decoder_out.read_exact(bytes) {
+            if error.kind() != std::io::ErrorKind::UnexpectedEof {
+                pipeline_error = Some(format!("decode read failed: {error}"));
+            }
+            break;
+        }
+        let samples = &mut samples[..frame_samples * 2];
+        for (slot, chunk) in samples.iter_mut().zip(bytes.chunks_exact(4)) {
             *slot = f32::from_le_bytes([chunk[0], chunk[1], chunk[2],
                                         chunk[3]]);
         }
@@ -449,18 +511,23 @@ pub fn run(arguments: &[String]) -> i32 {
                 &settings,
                 frame_index as f64 / f64::from(EXPORT_FPS)));
         }
-        let segments = computer.compute(&samples, width as f32,
+        let segments = computer.compute(samples, width as f32,
                                         height as f32);
         sink.advance(segments);
         let frame = sink.frame();
         if let Some((wanted, path)) = &args.dump_frame
-            && *wanted == frame_index
-                && let Err(error) = write_ppm(path, &frame, width,
-                                              height) {
-                    eprintln!("dump-frame: {error}");
+            && *wanted == frame_index {
+            match write_ppm(path, &frame, width, height) {
+                Ok(()) => dumped = true,
+                Err(error) => {
+                    pipeline_error = Some(format!("dump-frame failed: {error}"));
+                    break;
                 }
+            }
+        }
         if encoder_in.write_all(&frame).is_err() {
-            break;                          // -shortest closed the pipe
+            encoder_closed = true;
+            break;
         }
         frame_index += 1;
         if frame_index.is_multiple_of(60) {
@@ -472,34 +539,53 @@ pub fn run(arguments: &[String]) -> i32 {
     }
 
     drop(encoder_in);
-    let decode_error = stderr_tail(&mut decoder);
+    // Encoder failure leaves the decoder blocked writing a full stdout pipe.
+    // Stop it and release that pipe before waiting or joining stderr readers.
+    if encoder_closed || pipeline_error.is_some() {
+        let _ = decoder.kill();
+    }
+    drop(decoder_out);
+    if pipeline_error.is_some() {
+        let _ = encoder.kill();
+    }
     let decoder_status = decoder.wait();
-    let encode_error = stderr_tail(&mut encoder);
     let encoder_status = encoder.wait();
+    let decode_error = decode_diagnostics.join().unwrap_or_default();
+    let encode_error = encode_diagnostics.join().unwrap_or_default();
     eprintln!();
 
-    if !decoder_status.map(|status| status.success()).unwrap_or(false) {
-        eprintln!("decode failed: {decode_error}");
-        return 4;
+    if let Some(error) = pipeline_error {
+        return fail(args.json, 4, &error,
+            "check input readability and output paths, then rerun phosphor render");
     }
     if !encoder_status.map(|status| status.success()).unwrap_or(false) {
-        eprintln!("encode failed: {encode_error}");
-        return 4;
+        return fail(args.json, 4, &format!("encode failed: {encode_error}"),
+            "check the output directory and ffmpeg libx264/aac support");
+    }
+    if !encoder_closed && !decoder_status.map(|status| status.success()).unwrap_or(false) {
+        return fail(args.json, 4, &format!("decode failed: {decode_error}"),
+            "check that ffmpeg can decode the input audio file");
     }
     if frame_index == 0 {
-        eprintln!("no audio decoded — is the input an audio file?");
-        return 3;
+        return fail(args.json, 3, "no complete audio frame decoded",
+            "use an audio file at least 1/60 second long");
+    }
+    if args.dump_frame.is_some() && !dumped {
+        return fail(args.json, 3, "requested dump frame is beyond the rendered audio",
+            "use --dump-frame with an index below the rendered frame count");
     }
 
     let seconds = started.elapsed().as_secs_f64();
     if args.json {
-        println!("{}", serde_json::json!({
+        let mut report = ok_envelope();
+        report.extend(serde_json::json!({
             "frames": frame_index,
             "seconds": (seconds * 10.0).round() / 10.0,
             "fps_equivalent":
                 ((frame_index as f64 / seconds) * 10.0).round() / 10.0,
             "output": args.output.display().to_string(),
-        }));
+        }).as_object().expect("report object").clone());
+        emit_json(&report);
     } else {
         eprintln!("done: {} ({} frames, {:.1}s, {:.1} fps)",
                   args.output.display(), frame_index, seconds,
@@ -511,6 +597,18 @@ pub fn run(arguments: &[String]) -> i32 {
 #[cfg(test)]
 mod cycle_tests {
     use super::*;
+
+    #[test]
+    fn stopped_child_is_reaped() {
+        // The child also has its own bound if cleanup regresses.
+        let mut child = Command::new("/usr/bin/sleep").arg("5")
+            .stdout(Stdio::piped()).spawn().unwrap();
+        let pid = child.id();
+        stop_child(&mut child);
+        assert!(child.stdout.is_none());
+        assert!(!child.try_wait().unwrap().unwrap().success());
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
 
     /// the timer clock expressed through the phase form (what
     /// build_theme_at does internally)

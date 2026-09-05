@@ -18,6 +18,8 @@ use std::time::Instant;
 use phosphor_render_cpu::CpuRenderer;
 
 pub(crate) struct RasterJob {
+    /// Shell-owned submission identity, preserved in the completed frame.
+    pub generation: u64,
     pub segments: Vec<[f32; 5]>,
     pub width: usize,
     pub height: usize,
@@ -39,6 +41,7 @@ pub(crate) struct RasterJob {
 }
 
 pub(crate) struct RasterFrame {
+    pub generation: u64,
     pub pixels: Vec<u8>,
     pub width: usize,
     pub height: usize,
@@ -154,6 +157,7 @@ fn worker_loop(slots: &Arc<(Mutex<Slots>, Condvar)>) {
         sequence += 1;
 
         let frame = RasterFrame {
+            generation: job.generation,
             pixels,
             width: job.width,
             height: job.height,
@@ -173,6 +177,7 @@ mod tests {
 
     fn job(width: usize, tag: f32) -> RasterJob {
         RasterJob {
+            generation: 7,
             segments: vec![[10.0, 10.0, 50.0, 50.0, tag]],
             width,
             height: 64,
@@ -187,16 +192,35 @@ mod tests {
         }
     }
 
+    fn take(worker: &mut RasterWorker) -> RasterFrame {
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(frame) = worker.take_frame() { return frame; }
+            assert!(Instant::now() < deadline, "no raster frame");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn generation_is_preserved_for_advance_and_restyle_jobs() {
+        let mut worker = RasterWorker::spawn();
+        for (generation, advance) in [(u64::MAX, true), (0, false), (42, false)] {
+            let mut submitted = job(64, 0.4);
+            submitted.generation = generation;
+            submitted.advance = advance;
+            worker.submit(submitted);
+            let frame = take(&mut worker);
+            assert_eq!(frame.generation, generation);
+            assert_eq!(frame.restyle, !advance);
+        }
+    }
+
     #[test]
     fn publishes_frames_and_takes_once() {
         let mut worker = RasterWorker::spawn();
         worker.submit(job(64, 0.4));
-        let frame = loop {
-            if let Some(frame) = worker.take_frame() {
-                break frame;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        };
+        let frame = take(&mut worker);
+        assert_eq!(frame.generation, 7);
         assert_eq!((frame.width, frame.height), (64, 64));
         assert_eq!(frame.pixels.len(), 64 * 64 * 4);
         assert!(frame.raster_ms >= 0.0);
@@ -210,16 +234,19 @@ mod tests {
         for i in 0..24 {
             worker.submit(job(if i % 2 == 0 { 96 } else { 128 }, 0.2));
         }
-        worker.submit(job(128, 0.9));
+        let mut final_job = job(128, 0.9);
+        final_job.generation = 99;
+        worker.submit(final_job);
         // the final job must eventually publish at ITS size
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if let Some(frame) = worker.take_frame()
-                && frame.width == 128
+                && frame.generation == 99
             {
+                assert_eq!(frame.width, 128);
                 break;
             }
-            assert!(Instant::now() < deadline, "no 128-wide frame");
+            assert!(Instant::now() < deadline, "final generation was not published");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
@@ -236,12 +263,6 @@ mod tests {
         // opaque job first: every pixel must stay A=255 (glass off)
         let mut worker = RasterWorker::spawn();
         worker.submit(job(64, 0.4));
-        let take = |worker: &mut RasterWorker| loop {
-            if let Some(frame) = worker.take_frame() {
-                break frame;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        };
         let opaque = take(&mut worker);
         assert!(opaque.pixels.chunks(4).all(|px| px[3] == 255),
                 "opaque job leaked translucency");
@@ -263,12 +284,6 @@ mod tests {
         // deposited energy is untouched (advance would decay it)
         let mut worker = RasterWorker::spawn();
         worker.submit(job(64, 0.9));
-        let take = |worker: &mut RasterWorker| loop {
-            if let Some(frame) = worker.take_frame() {
-                break frame;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        };
         let lit = take(&mut worker);
 
         let mut restyle = job(64, 0.0);

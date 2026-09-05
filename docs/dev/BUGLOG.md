@@ -774,3 +774,111 @@ parallel `cargo test --workspace --release` on a loaded machine, where
 the CPU is contended by other test binaries. Verified both ways on
 2026-08-02 with and without the changes above. It is a load-sensitive
 performance sanity check, not a regression detector.
+
+
+## #23 · Background launch retained a native Wayland route (2026-09-05)
+
+**Symptom:** Xvfb isolation could still launch the app on the real Wayland desktop.
+**Cause:** winit prefers inherited `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` over the new X11 `DISPLAY`.
+**Law:** the background child removes both Wayland routes before `xvfb-run` starts the GUI.
+**Check:** `background_launch_removes_both_wayland_routes` checks the actual command environment and arguments.
+The native UI skill distinguishes X11 isolation from native Wayland acceptance.
+
+## #24 · CLI error paths, incomplete reports, and encoder deadlock (2026-09-05)
+
+**Symptom:** invalid options reached work or connection setup. Render and benchmark responses lacked the agent envelope.
+An encoder failure could leave the render command blocked forever.
+**Cause:** parsers accepted incomplete input, benchmark failures lost partial results, and ffmpeg pipes were drained serially.
+A decoder blocked on its stdout while the parent waited for it after the encoder exited.
+**Law:** reject invalid arguments before work. Keep partial benchmark results and return actionable runtime errors.
+Drain bounded stderr concurrently. On encoder failure, kill the decoder, drop its stdout, and reap both children.
+Shared envelope timestamps use native UTC formatting instead of a `date` subprocess.
+**Checks:** `desktop_cli` exercises real short renders, invalid rates/dimensions, encoder failure, stderr backpressure, child reaping, and schema requirements.
+The installed baseline timed out after six seconds on encoder failure. The repaired debug build returned exit 4 immediately.
+`scripts/conformance.sh` isolates config/runtime/display state and replaces its accidental GUI-launch check with parser rejection.
+
+## #25 · Native menu repeated the RADV format crash (2026-09-05)
+
+**Symptom:** an actual right-click crashed the installed app while creating the secondary GPU surface.
+**Cause:** only the main surface used the feature-filtered selector from #21. The popup still accepted unsupported `Rgba16Unorm`.
+Wayland also focuses an ordinary secondary toplevel, unlike an X11 override-redirect popup.
+**Law:** every surface uses the same device-feature filter. Parent focus loss must not destroy a newly focused native menu.
+**Check:** a native SwayFX pointer gesture opened the repaired popup. Clicking Resume capture changed `probe.capture.on` from false to true and closed it.
+Escape and explicit click-away retain dismissal ownership.
+
+## #26 · Keyboard focus was erased and shared keys had two owners (2026-09-05)
+
+**Symptom:** toolbar buttons could not retain Tab focus. Custom-painted controls did not show their focused state.
+**Cause:** every frame surrendered non-text focus. Removing that purge exposed duplicate Space activation and camera-arrow ownership.
+**Law:** retain focus and paint its rim. Outside text editing, only the application consumes Space.
+Focused widgets own navigation arrows. The bare scope keeps camera arrows. Global F/M shortcuts remain available.
+**Checks:** native Tab then Enter toggled capture. Space toggled it once, not twice.
+Real numeric text editing survived a native resize and changed only gain to 2.5.
+Pure routing tests cover focused slider, popup, bare scope, Space, and M cases.
+Follow-up native acceptance uses Shift+Tab from the numeric Gain readout to the Gain slider in Helix.
+Left reduces gain without changing camera state. Bare-scope Right changes yaw by 0.1 radians without changing gain.
+A pointer adjustment alone does not prove keyboard focus. A keysym named `ISO_Left_Tab` does not supply the Shift modifier.
+
+## #27 · Idle CPU restyle polls spun and stale completions ended them (2026-09-05)
+
+**Symptom:** a pending restyle requested immediate redraws. An older style completion could clear a newer pending job.
+Headless monitors reporting 0 Hz also selected unlimited rendering accidentally.
+**Cause:** pending state used a boolean without submission identity. Unknown refresh and explicit unlimited mode shared zero.
+**Law:** pace restyle checks at 16 ms. Carry a generation through each worker job and completion.
+Only the matching restyle clears pending state. Reset the stamp when rebuilding the renderer.
+Unknown refresh falls back to 60 Hz. Explicit unlimited mode remains available.
+**Checks:** bounded worker tests preserve zero, maximum, and successive generation markers. Frame-cap tests cover unknown, explicit, and monitor modes.
+Native paused theme switching has a screenshot receipt. Software compositor timing is not a GPU performance benchmark.
+
+## #28 · Narrow chrome overflowed and AUTO showed remembered gain (2026-09-05)
+
+**Symptom:** toolbar and transport controls clipped at narrow widths. AUTO could display manual gain while the beam used effective gain.
+**Cause:** nonwrapping rows and minimum-only combo widths let long names consume the row.
+**Law:** wrap complete semantic groups with stable widget IDs. Bound the source combo in its own cell.
+Keep refresh and settings reachable. AUTO displays effective gain without overwriting the remembered manual value.
+Transport time receives its own seek row. Operational status remains visible, not hover-only.
+**Checks:** actual 980/640/480-pixel native screenshots, long source and filename cases, real egui wrap/ID tests, and native numeric editing.
+An early candidate still clipped because `push_id` surrounded allocation. A later candidate wrapped unnecessarily because it used full width instead of remaining row width.
+Both failed visual checks and were corrected before installation.
+
+## #29 · Native mini geometry completed before its surface caught up (2026-09-05)
+
+**Symptom:** `probe.window.mini` became false while the compositor still showed a 276x276 client instead of 480x640.
+**Cause:** winit can return `Some(applied_size)` from `request_inner_size` without sending `Resized`.
+The app discarded that return, kept its old GPU surface size, and cleared its goal from `inner_size()` alone.
+Late decoration configures could then reverse the apparent result.
+**Law:** synchronous applied sizes and resize events share surface configuration. A geometry goal requires matching window, surface, and presented sizes.
+Keep the existing bounded retry. Require 240 ms without mismatch before completion. Reset settlement after a contradictory size.
+Ignore queued events from other or destroyed window IDs after popup routing.
+**Checks:** native logs show late 484x644 and 276x276 configures followed by recovery to 280x280 mini and 480x640 normal clients.
+The compositor tree verifies actual restored dimensions. A pure timing test rejects immediate and interrupted settlement.
+The stronger transport suite exposed a second case: the first contradictory configure arrived after 2.136 seconds, beyond the old 1.2-second deadline.
+That path abandoned restoration without one corrective request. A first mismatch now gets a 1.2-second correction window within a five-second overall ceiling.
+Repeated mismatches cannot extend either budget. A pure regression replays the observed delay and checks both limits.
+
+## #30 · Short normal windows clipped transport below the surface (2026-09-05)
+
+**Symptom:** a 480x240 normal window showed a clipped seek row and no scope area.
+**Cause:** responsive groups increased chrome height, but the top panel had no bounded vertical viewport.
+An initial scroll-container repair inherited the panel's remembered height and trapped even a tall window at 64 content pixels.
+Its touch-drag background also added an unwanted Tab stop.
+**Law:** budget chrome from the current client height before panel allocation. Offer that budget to the scroll area, not the panel's old height.
+Let content shrink when it fits. Preserve a visible scope area when it does not. Desktop wheel and scrollbar input must not add a touch-drag focus target.
+**Checks:** `instrument_scroll_grows_after_resize_and_keeps_widget_ids` exercises 640 to 240 to 640 height in one egui context.
+Native wheel input reveals the seek axis in a 480x240 client. A real drag seeks the paused file from about 90 to 30 seconds.
+Reverse wheel input restores acquisition controls. Tall-window Tab, numeric editing, seek, popup, fullscreen, and mini checks remain in the same native suite.
+
+
+## #31 · Pausing an external player removed its resume controls (2026-09-05)
+
+**Symptom:** with an empty local deck and whole-output capture, clicking Pause stopped VLC but removed Phosphor's transport row.
+A second click at the old Play position could not resume the external player.
+**Cause:** whole-output selection accepted only players whose MPRIS status was Playing. Transport reused that audible-only overlay selector.
+**Law:** transport remembers the last linked bus and retains it while Paused or Stopped. A currently Playing player takes priority.
+Do not choose an arbitrary idle player when the remembered bus disappears. An explicit app key and a loaded local deck keep their existing ownership.
+The now-playing overlay remains audible-only. The remembered bus is session state, not a saved setting.
+**Checks:** native VLC on a private D-Bus session with dummy audio reproduces the disappearing row in the installed baseline.
+The repaired native buttons pause, resume, advance, and return tracks. Real MPRIS metadata confirms both track changes.
+Play also recovers a stopped VLC. A loaded local file resumes through its own button without pausing VLC.
+Pure tests cover paused/stopped retention, disappeared buses, unrelated paused players, explicit app keys, playing-player priority, and local ownership.
+`tests/receipts/native-external.sh` retains the real-player regression and shares isolated startup/cleanup with the existing desktop suite.

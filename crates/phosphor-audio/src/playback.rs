@@ -140,6 +140,25 @@ enum TrackDecoder {
     Phos(PhosTrack),
 }
 
+/// Check that a file can produce audio without starting playback or publishing metadata.
+/// This checks the first decoded chunk, not the integrity of the entire recording.
+pub fn validate_track(path: &Path) -> Result<(), String> {
+    let mut track = TrackDecoder::open(path)?;
+    if track.sample_rate() == 0 {
+        return Err(format!("{}: invalid zero sample rate", path.display()));
+    }
+    let samples = track
+        .next_chunk()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if samples.is_empty() {
+        return Err(format!("{}: no decodable audio samples", path.display()));
+    }
+    if !samples.iter().all(|sample| sample.is_finite()) {
+        return Err(format!("{}: non-finite audio samples", path.display()));
+    }
+    Ok(())
+}
+
 impl TrackDecoder {
     fn open(path: &Path) -> Result<TrackDecoder, String> {
         if crate::metadata::is_phos_path(path) {
@@ -764,6 +783,191 @@ fn open_track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ValidationFixture(PathBuf);
+
+    impl ValidationFixture {
+        fn new(bytes: &[u8]) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "phosphor-preflight-{}-{}.wav",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for ValidationFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn pcm_wav(samples: &[i16]) -> Vec<u8> {
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&192_000u32.to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for sample in samples {
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+        wav
+    }
+
+    struct EventPlayer(PlayerSession);
+
+    impl Drop for EventPlayer {
+        fn drop(&mut self) {
+            let _ = self.0.control.send(PlayerCommand::Stop);
+            if let Some(thread) = self.0.thread.take() {
+                thread.join().unwrap();
+            }
+        }
+    }
+
+    fn event_player(
+        fixture: &ValidationFixture,
+        loop_forever: bool,
+    ) -> (EventPlayer, mpsc::Receiver<AudioEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let session = spawn_player(
+            PlayerConfig {
+                path: fixture.0.clone(),
+                seek_seconds: 0.0,
+                loop_forever,
+                vacuum: true,
+                pipe_rate: 48_000,
+            },
+            Arc::new(Mutex::new(SampleRing::new(48_000))),
+            None,
+            tx,
+        );
+        (EventPlayer(session), rx)
+    }
+
+    #[test]
+    fn playback_events_publish_tagged_metadata_before_started_then_end() {
+        let mut wav = pcm_wav(&[1024, -1024, 2048, -2048]);
+        let mut info = b"INFO".to_vec();
+        for (key, value) in [(b"INAM", "event title"), (b"IART", "event artist")] {
+            let size = value.len() + 1;
+            info.extend_from_slice(key);
+            info.extend_from_slice(&(size as u32).to_le_bytes());
+            info.extend_from_slice(value.as_bytes());
+            info.push(0);
+            if size % 2 != 0 {
+                info.push(0);
+            }
+        }
+        let mut chunk = b"LIST".to_vec();
+        chunk.extend_from_slice(&(info.len() as u32).to_le_bytes());
+        chunk.extend(info);
+        wav.splice(36..36, chunk);
+        let riff_size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        let fixture = ValidationFixture::new(&wav);
+        let (player, events) = event_player(&fixture, false);
+
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(2)).unwrap(),
+            AudioEvent::TrackStarted {
+                path: fixture.0.clone()
+            }
+        );
+        let metadata = player.0.shared.current_metadata.lock().unwrap().clone();
+        assert_eq!(
+            metadata.title.as_deref().map(|text| text.trim_end_matches('\0')),
+            Some("event title")
+        );
+        assert_eq!(
+            metadata.artist.as_deref().map(|text| text.trim_end_matches('\0')),
+            Some("event artist")
+        );
+        assert!(metadata.duration.is_some_and(|duration| duration > 0.0));
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(2)).unwrap(),
+            AudioEvent::PlaybackEnded
+        );
+        drop(player);
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn playback_events_failed_open_never_publishes_started() {
+        let fixture = ValidationFixture::new(b"not an audio container");
+        let (player, events) = event_player(&fixture, false);
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(2)).unwrap(),
+            AudioEvent::PlaybackEnded
+        );
+        assert_eq!(
+            *player.0.shared.current_metadata.lock().unwrap(),
+            TrackMetadata::default()
+        );
+        drop(player);
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn playback_events_explicit_stop_does_not_publish_natural_end() {
+        let fixture = ValidationFixture::new(&pcm_wav(&[1024; 64]));
+        let (player, events) = event_player(&fixture, true);
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(2)).unwrap(),
+            AudioEvent::TrackStarted {
+                path: fixture.0.clone()
+            }
+        );
+        drop(player);
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn preflight_accepts_decodable_pcm_without_consuming_the_file() {
+        let fixture = ValidationFixture::new(&pcm_wav(&[1024, -1024, 2048, -2048]));
+        validate_track(&fixture.0).unwrap();
+        let mut decoder = TrackDecoder::open(&fixture.0).unwrap();
+        assert_eq!(decoder.next_chunk().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn preflight_accepts_valid_silence() {
+        let fixture = ValidationFixture::new(&pcm_wav(&[0; 64]));
+        validate_track(&fixture.0).unwrap();
+    }
+
+    #[test]
+    fn preflight_rejects_corrupt_empty_and_missing_files() {
+        for bytes in [b"not an audio container".as_slice(), b"".as_slice()] {
+            let fixture = ValidationFixture::new(bytes);
+            assert!(validate_track(&fixture.0).is_err());
+        }
+        let fixture = ValidationFixture::new(&[]);
+        std::fs::remove_file(&fixture.0).unwrap();
+        assert!(validate_track(&fixture.0).is_err());
+    }
+
+    #[test]
+    fn preflight_rejects_header_only_and_truncated_pcm() {
+        let empty = ValidationFixture::new(&pcm_wav(&[]));
+        assert!(validate_track(&empty.0).is_err());
+        let mut truncated = pcm_wav(&[1024; 64]);
+        truncated.truncate(44);
+        let fixture = ValidationFixture::new(&truncated);
+        assert!(validate_track(&fixture.0).is_err());
+    }
 
     #[test]
     fn audible_ring_backpressure_and_pop() {

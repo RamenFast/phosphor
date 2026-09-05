@@ -1,0 +1,21 @@
+{
+  "id": "desktop-ui",
+  "name": "Desktop UI",
+  "glyph": "⌘",
+  "kind": "tool",
+  "district": "Workshop",
+  "line": "Scoped native window inspection, screenshots, and gesture control",
+  "path": "~/Dev/ClaudeWorkspace/phosphor/tools/desktop-ui",
+  "bin": "desktop-ui",
+  "probe": {
+    "kind": "cmd",
+    "argv": ["desktop-ui", "schema"],
+    "timeout_ms": 5000
+  },
+  "open": {
+    "kind": "path",
+    "path": "~/Dev/ClaudeWorkspace/phosphor/tools/desktop-ui/SKILL.md"
+  },
+  "signpost": "~/Dev/ClaudeWorkspace/phosphor/tools/desktop-ui/SKILL.md",
+  "verbs": ["schema", "check", "windows", "inspect", "screenshot", "click", "move", "drag", "scroll", "key", "type"]
+}

@@ -3,6 +3,7 @@
 # straight from the working tree.
 #
 #   packaging/build-deb.sh          -> packaging/dist/phosphor_<version>_<arch>.deb
+#   PHOSPHOR_DEB_OUTPUT_DIR=/path/to/scratch keeps local builds separate from published assets.
 #
 # Pre-release builds append a ~ suffix (sorts BEFORE the release, so
 # wave debs upgraded cleanly into 4.0.0). The v3 python-tree packaging
@@ -27,6 +28,7 @@ binary="$project_directory/target/release/phosphor"
 architecture="$(dpkg --print-architecture)"
 
 staging_directory="$(mktemp -d)"
+chmod 755 "$staging_directory"
 trap 'rm -rf "$staging_directory"' EXIT
 
 install -d \
@@ -83,7 +85,7 @@ Description: CRT-style XY oscilloscope for desktop audio
  back, and exports snapshots and mp4 clips with sound.
 CONTROL
 
-output_directory="$packaging_directory/dist"
+output_directory="${PHOSPHOR_DEB_OUTPUT_DIR:-$packaging_directory/dist}"
 mkdir -p "$output_directory"
 output_file="$output_directory/${package_name}_${VERSION}_${architecture}.deb"
 dpkg-deb --build --root-owner-group "$staging_directory" "$output_file" > /dev/null

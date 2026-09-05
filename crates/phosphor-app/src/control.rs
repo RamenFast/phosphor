@@ -79,6 +79,7 @@ pub(crate) struct StatusSnapshot {
     pub player: PlayerStatus,
     pub volume: f32,
     pub gain: GainStatus,
+    pub camera: CameraStatus,
     pub kit: KitStatus,
     pub window: WindowStatus,
     pub vacuum: VacuumStatus,
@@ -88,6 +89,13 @@ pub(crate) struct StatusSnapshot {
     /// `current` is the interpolated beam color this tick — agents can
     /// watch it move without screenshotting
     pub beam_cycle: Option<BeamCycleStatus>,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct CameraStatus {
+    pub yaw: f64,
+    pub pitch: f64,
+    pub dolly: f64,
 }
 
 #[derive(Clone, Default, serde::Serialize)]

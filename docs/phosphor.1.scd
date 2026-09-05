@@ -49,7 +49,9 @@ installs and activates it.
 
 *bench*
 	The performance regression gate: uncapped fixture renders,
-	JSON results, exit 1 on a miss.
+	JSON results with *all_gates_pass*. A completed run exits 0 even
+	when a gate misses. Missing fixtures or renderer failures exit 4.
+	Use *--seconds* _N_ for a positive integer duration (default 4).
 
 *probe* [*--json*] [*--at* _ts_]
 	One-shot live status of a running instrument: theme, mode,
