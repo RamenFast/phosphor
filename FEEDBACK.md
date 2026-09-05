@@ -53,3 +53,6 @@ Rules:
 - 2026-09-05 [ask] Save this standing rule: agents may always launch and use Ben's Spotify through Thorium or the desktop app without separate launch/use approval.
 - 2026-09-05 [claim] Ben approves the completed desktop improvement work.
 - 2026-09-05 [ask] Merge all completed work into the repository's main branch.
+
+- 2026-09-05 [ask] Push the merged master branch to GitHub. Ben explicitly approves publication.
+- 2026-09-05 [ask] Reclaim main-drive space from old expendable files, with permission to inspect outside this repository.
