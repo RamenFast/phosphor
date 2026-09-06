@@ -194,9 +194,9 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
                         grid_line(from_center.y, composite.grid_spacing));
         let axis = max(1.0 - smoothstep(0.5, 1.2, abs(from_center.x)),
                        1.0 - smoothstep(0.5, 1.2, abs(from_center.y)));
-        // linear-light equivalents of the old 0.07 / 0.10 display levels
+        // Readable low-brightness grid, with stronger axes and unchanged beam energy.
         color += srgb_to_linear(composite.grid_color.rgb)
-            * (minor * 0.003 + axis * 0.0063);
+            * (minor * 0.035 + axis * 0.08);
     }
     color += srgb_to_linear(composite.beam_color.rgb) * glow
         + srgb_to_linear(composite.flash_color.rgb) * flash * 0.6;

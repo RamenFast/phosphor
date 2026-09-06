@@ -426,8 +426,8 @@ fn composite_pixel_impl<E: Fn(f32) -> f32, T: Fn(f32) -> f32>(
             .max(grid_line(from_center_y, params.grid_spacing));
         let axis = (1.0 - smoothstep(0.5, 1.2, from_center_x.abs()))
             .max(1.0 - smoothstep(0.5, 1.2, from_center_y.abs()));
-        // linear-light equivalents of the old 0.07 / 0.10 display levels
-        let grid_level = minor * 0.003 + axis * 0.0063;
+        // Readable low-brightness grid, with stronger axes and unchanged beam energy.
+        let grid_level = minor * 0.035 + axis * 0.08;
         for (channel, grid_channel) in
             color.iter_mut().zip(prepared.grid_linear) {
             *channel += grid_channel * grid_level;
@@ -589,11 +589,11 @@ mod tests {
                         let py = y as f32 + 0.5;
                         let cx = px - prepared.params.width * 0.5;
                         let cy = py - prepared.params.height * 0.5;
-                        // Pre-angle Cartesian law, folded into the background.
+                        // Cartesian law, folded into the background for the zero-angle reference.
                         let minor = grid_line(cx, 7.9).max(grid_line(cy, 7.9));
                         let axis = (1.0 - smoothstep(0.5, 1.2, cx.abs()))
                             .max(1.0 - smoothstep(0.5, 1.2, cy.abs()));
-                        let level = minor * 0.003 + axis * 0.0063;
+                        let level = minor * 0.035 + axis * 0.08;
                         let mut reference = prepared;
                         reference.params.grid_enabled = false;
                         for (color, grid) in reference.background_linear
@@ -635,7 +635,7 @@ mod tests {
             composite_pixel_impl(0.0, 0.0, 40.0 + x, 24.0 + y,
                                  prepared, |v| v, |v| v, 0.5)[0]
         };
-        let axis_level = 0.003 + 0.0063;
+        let axis_level = 0.035 + 0.08;
         assert_eq!(level(&cartesian, 0.0, 0.0), axis_level);
         assert_eq!(level(&rotated, 0.0, 0.0), axis_level);
         assert_eq!(level(&cartesian, 7.0, 0.0), axis_level);
@@ -643,6 +643,6 @@ mod tests {
         assert_eq!(level(&cartesian, 7.0, 7.0), 0.0);
         assert_eq!(level(&rotated, 7.0, 7.0), axis_level);
         let half = std::f32::consts::FRAC_1_SQRT_2;
-        assert_eq!(level(&rotated, 14.0 * half, 6.0 * half), 0.003);
+        assert_eq!(level(&rotated, 14.0 * half, 6.0 * half), 0.035);
     }
 }
