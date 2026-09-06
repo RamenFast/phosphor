@@ -53,6 +53,8 @@ pub struct GpuRenderer {
     pub theme: Theme,
     pub grid_enabled: bool,
     pub grid_spacing_fraction: f32,
+    /// Radians applied only to centered grid coordinates. Zero is Cartesian.
+    pub grid_angle: f32,
     pub scope_alpha: f32,
     /// Surface view is sRGB: the hardware encodes, the shader must
     /// NOT apply its manual gamma (double-encode washes the beam —
@@ -495,6 +497,7 @@ hw_encode={}",
             theme: Theme::preset("P7 Green").unwrap(),
             grid_enabled: true,
             grid_spacing_fraction: 0.1125,
+            grid_angle: 0.0,
             scope_alpha: 1.0,
             hardware_encodes: false,
             display_scale: 1.0,
@@ -678,12 +681,9 @@ hw_encode={}",
         self.timer.as_ref().and_then(|timer| timer.last_ms)
     }
 
-    /// Uniforms + bind group for a composite pass. `origin` is the
-    /// scope viewport's top-left in framebuffer pixels — 0,0 for the
-    /// offscreen path (bytes identical to wave 1, goldens hold).
-    fn prepare_composite(&mut self, origin: (f32, f32)) -> wgpu::BindGroup {
+    fn composite_data(&self, origin: (f32, f32)) -> [f32; 28] {
         let theme = self.theme;
-        let composite_data: [f32; 28] = [
+        [
             theme.beam_color[0], theme.beam_color[1],
             theme.beam_color[2], 0.0,
             theme.flash_color[0], theme.flash_color[1],
@@ -700,8 +700,14 @@ hw_encode={}",
             f32::from_bits(self.supersample),
             self.scope_alpha, origin.0, origin.1,
             if self.hardware_encodes { 1.0 } else { 0.0 },
-            0.0, 0.0, 0.0,
-        ];
+            self.grid_angle, 0.0, 0.0,
+        ]
+    }
+
+    /// Uniforms + bind group for a composite pass. `origin` is the
+    /// scope viewport's top-left in framebuffer pixels, zero offscreen.
+    fn prepare_composite(&mut self, origin: (f32, f32)) -> wgpu::BindGroup {
+        let composite_data = self.composite_data(origin);
         self.queue.write_buffer(&self.composite_uniforms, 0,
                                 float_bytes(&composite_data));
 
@@ -955,5 +961,63 @@ fn float_bytes(values: &[f32]) -> &[u8] {
     unsafe {
         std::slice::from_raw_parts(values.as_ptr().cast::<u8>(),
                                    std::mem::size_of_val(values))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_angle_shader_uniform_layout() {
+        let shader = include_str!("shaders.wgsl");
+        let body = shader.split_once("struct CompositeUniforms {")
+            .unwrap().1.split_once('}').unwrap().0;
+        let fields: Vec<&str> = body.lines()
+            .map(|line| line.split("//").next().unwrap().trim())
+            .filter(|line| !line.is_empty()).collect();
+        // WGSL alignment: four vec4s, one vec2, four scalars, one
+        // vec2, four scalars. Angle replaces byte 100 of 112.
+        assert_eq!(fields, [
+            "beam_color: vec4f,", "flash_color: vec4f,",
+            "grid_color: vec4f,", "background_color: vec4f,",
+            "viewport: vec2f,", "grid_spacing: f32,",
+            "grid_enabled: f32,", "supersample: i32,",
+            "scope_alpha: f32,", "origin: vec2f,", "hw_encode: f32,",
+            "grid_angle: f32,", "_pad3: f32,", "_pad4: f32,",
+        ]);
+    }
+
+    #[test]
+    fn grid_angle_uniform_upload_uses_spare_float() {
+        let mut gpu = GpuRenderer::new_offscreen(8, 6, 2)
+            .expect("grid-angle uniform gate requires an offscreen GPU");
+        assert_eq!(gpu.grid_angle.to_bits(), 0.0f32.to_bits());
+        assert_eq!(gpu.supersample(), 2);
+        gpu.theme = Theme {
+            beam_color: [0.1, 0.2, 0.3],
+            flash_color: [0.4, 0.5, 0.6],
+            grid_color: [0.7, 0.8, 0.9],
+            background_color: [0.01, 0.02, 0.03],
+        };
+        gpu.grid_spacing_fraction = 0.25;
+        gpu.grid_enabled = false;
+        gpu.scope_alpha = 0.4;
+        gpu.hardware_encodes = true;
+        let before = gpu.composite_data((137.0, 41.0));
+        let expected: [f32; 28] = [
+            0.1, 0.2, 0.3, 0.0, 0.4, 0.5, 0.6, 0.0,
+            0.7, 0.8, 0.9, 0.0, 0.01, 0.02, 0.03, 0.0,
+            8.0, 6.0, 1.5, 0.0, f32::from_bits(2), 0.4,
+            137.0, 41.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        assert_eq!(before.map(f32::to_bits), expected.map(f32::to_bits));
+        gpu.grid_angle = std::f32::consts::FRAC_PI_4;
+        let after = gpu.composite_data((137.0, 41.0));
+        assert_eq!(&after[..25], &before[..25]);
+        assert_eq!(after[25].to_bits(), gpu.grid_angle.to_bits());
+        assert_eq!(&after[26..], &before[26..]);
+        assert_eq!(float_bytes(&after).len(), 112);
+        assert_eq!(gpu.composite_uniforms.size(), 112);
     }
 }

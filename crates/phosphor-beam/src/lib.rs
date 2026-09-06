@@ -307,6 +307,8 @@ pub struct CompositeParams {
     pub grid_enabled: bool,
     /// Device pixels per graticule division (fraction × min(w, h)).
     pub grid_spacing: f32,
+    /// Radians applied only to centered grid coordinates. Zero is Cartesian.
+    pub grid_angle: f32,
     /// 1 = opaque scope; lower = glass pane over the desktop.
     pub scope_alpha: f32,
     pub width: f32,
@@ -342,6 +344,7 @@ pub struct PreparedComposite {
     pub grid_linear: [f32; 3],
     pub beam_linear: [f32; 3],
     pub flash_linear: [f32; 3],
+    grid_sin_cos: (f32, f32),
 }
 
 impl CompositeParams {
@@ -351,6 +354,11 @@ impl CompositeParams {
             grid_linear: srgb_to_linear(self.theme.grid_color),
             beam_linear: srgb_to_linear(self.theme.beam_color),
             flash_linear: srgb_to_linear(self.theme.flash_color),
+            grid_sin_cos: if self.grid_angle == 0.0 {
+                (0.0, 1.0)
+            } else {
+                self.grid_angle.sin_cos()
+            },
             params: self,
         }
     }
@@ -407,6 +415,13 @@ fn composite_pixel_impl<E: Fn(f32) -> f32, T: Fn(f32) -> f32>(
         // centered so divisions track the beam's amplitude scale (zoom)
         let from_center_x = x - params.width * 0.5;
         let from_center_y = y - params.height * 0.5;
+        let (from_center_x, from_center_y) = if params.grid_angle == 0.0 {
+            (from_center_x, from_center_y)
+        } else {
+            let (sin, cos) = prepared.grid_sin_cos;
+            (cos * from_center_x - sin * from_center_y,
+             sin * from_center_x + cos * from_center_y)
+        };
         let minor = grid_line(from_center_x, params.grid_spacing)
             .max(grid_line(from_center_y, params.grid_spacing));
         let axis = (1.0 - smoothstep(0.5, 1.2, from_center_x.abs()))
@@ -542,6 +557,7 @@ mod tests {
             theme: Theme::preset("P7 Green").unwrap().with_amoled(),
             grid_enabled: false,
             grid_spacing: 100.0,
+            grid_angle: 0.0,
             scope_alpha: 1.0,
             width: 800.0,
             height: 600.0,
@@ -551,5 +567,82 @@ mod tests {
             assert_eq!(&pixel[..3], &[0.0, 0.0, 0.0],
                        "dither leaked into true black at {x},{y}");
         }
+    }
+
+    #[test]
+    fn grid_angle_zero_preserves_cartesian_composite_bits() {
+        let luts = CompositeLuts::default();
+        for angle in [0.0, -0.0] {
+            for scope_alpha in [0.5, 1.0] {
+                let prepared = CompositeParams {
+                    theme: Theme::preset("P7 Green").unwrap(),
+                    grid_enabled: true,
+                    grid_spacing: 7.9,
+                    grid_angle: angle,
+                    scope_alpha,
+                    width: 31.0,
+                    height: 23.0,
+                }.prepare();
+                for y in 0..23 {
+                    for x in 0..31 {
+                        let px = x as f32 + 0.5;
+                        let py = y as f32 + 0.5;
+                        let cx = px - prepared.params.width * 0.5;
+                        let cy = py - prepared.params.height * 0.5;
+                        // Pre-angle Cartesian law, folded into the background.
+                        let minor = grid_line(cx, 7.9).max(grid_line(cy, 7.9));
+                        let axis = (1.0 - smoothstep(0.5, 1.2, cx.abs()))
+                            .max(1.0 - smoothstep(0.5, 1.2, cy.abs()));
+                        let level = minor * 0.003 + axis * 0.0063;
+                        let mut reference = prepared;
+                        reference.params.grid_enabled = false;
+                        for (color, grid) in reference.background_linear
+                            .iter_mut().zip(prepared.grid_linear) {
+                            *color += grid * level;
+                        }
+                        for (flash, glow) in [(0.0, 0.0), (0.03, 0.8)] {
+                            let noise = hash_dither(x, y);
+                            let actual = composite_pixel_fast(
+                                flash, glow, px, py, &prepared, &luts, noise);
+                            let expected = composite_pixel_fast(
+                                flash, glow, px, py, &reference, &luts, noise);
+                            assert_eq!(actual.map(f32::to_bits),
+                                       expected.map(f32::to_bits));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_angle_rotates_centered_axes_and_preserves_levels() {
+        let params = CompositeParams {
+            theme: Theme::custom([0.0; 3], [1.0; 3]).with_amoled(),
+            grid_enabled: true,
+            grid_spacing: 10.0,
+            grid_angle: 0.0,
+            scope_alpha: 1.0,
+            width: 80.0,
+            height: 48.0,
+        };
+        let cartesian = params.prepare();
+        let rotated = CompositeParams {
+            grid_angle: std::f32::consts::FRAC_PI_4,
+            ..params
+        }.prepare();
+        let level = |prepared: &PreparedComposite, x, y| {
+            composite_pixel_impl(0.0, 0.0, 40.0 + x, 24.0 + y,
+                                 prepared, |v| v, |v| v, 0.5)[0]
+        };
+        let axis_level = 0.003 + 0.0063;
+        assert_eq!(level(&cartesian, 0.0, 0.0), axis_level);
+        assert_eq!(level(&rotated, 0.0, 0.0), axis_level);
+        assert_eq!(level(&cartesian, 7.0, 0.0), axis_level);
+        assert_eq!(level(&rotated, 7.0, 0.0), 0.0);
+        assert_eq!(level(&cartesian, 7.0, 7.0), 0.0);
+        assert_eq!(level(&rotated, 7.0, 7.0), axis_level);
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(level(&rotated, 14.0 * half, 6.0 * half), 0.003);
     }
 }

@@ -135,7 +135,7 @@ struct CompositeUniforms {
     // manual gamma (double-encode lifts blacks / washes glow).
     // 0 offline — output identical to wave 1.
     hw_encode: f32,
-    _pad2: f32,
+    grid_angle: f32,          // radians, centered grid coordinates only
     _pad3: f32,
     _pad4: f32,
 }
@@ -183,7 +183,13 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
     var color = srgb_to_linear(composite.background_color.rgb);
     if composite.grid_enabled > 0.5 {
         // centered so divisions track the beam's amplitude scale (zoom)
-        let from_center = local - composite.viewport * 0.5;
+        var from_center = local - composite.viewport * 0.5;
+        if composite.grid_angle != 0.0 {
+            let s = sin(composite.grid_angle);
+            let c = cos(composite.grid_angle);
+            from_center = vec2f(c * from_center.x - s * from_center.y,
+                                s * from_center.x + c * from_center.y);
+        }
         let minor = max(grid_line(from_center.x, composite.grid_spacing),
                         grid_line(from_center.y, composite.grid_spacing));
         let axis = max(1.0 - smoothstep(0.5, 1.2, abs(from_center.x)),

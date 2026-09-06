@@ -48,6 +48,8 @@ pub struct CpuRenderer {
     pub theme: Theme,
     pub grid_enabled: bool,
     pub grid_spacing_fraction: f32,
+    /// Radians applied only to centered grid coordinates. Zero is Cartesian.
+    pub grid_angle: f32,
     pub scope_alpha: f32,
     /// Display px per logical point × the live resolution fraction.
     /// σ carries it so the on-screen beam width equals `beam_focus`
@@ -79,6 +81,7 @@ impl CpuRenderer {
             theme: Theme::preset("P7 Green").unwrap(),
             grid_enabled: true,
             grid_spacing_fraction: 0.1125,
+            grid_angle: 0.0,
             scope_alpha: 1.0,
             display_scale: 1.0,
             premultiplied: false,
@@ -180,6 +183,7 @@ impl CpuRenderer {
             grid_enabled: self.grid_enabled,
             grid_spacing: self.grid_spacing_fraction
                 * self.width.min(self.height) as f32,
+            grid_angle: self.grid_angle,
             scope_alpha: self.scope_alpha,
             width: self.width as f32,
             height: self.height as f32,
@@ -249,6 +253,43 @@ impl CpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_angle_composite_rotates_and_restores_without_advancing() {
+        let mut renderer = CpuRenderer::new(80, 48, 2);
+        assert_eq!(renderer.grid_angle.to_bits(), 0.0f32.to_bits());
+        renderer.theme = Theme::custom([0.0; 3], [1.0; 3]).with_amoled();
+        renderer.grid_spacing_fraction = 10.0 / 48.0;
+        let cartesian = renderer.composite().to_vec();
+        renderer.grid_angle = std::f32::consts::FRAC_PI_4;
+        let rotated = renderer.composite().to_vec();
+        let green = |frame: &[u8], x: usize, y: usize| {
+            frame[(y * 80 + x) * 4 + 1]
+        };
+        assert!(green(&cartesian, 47, 24) > green(&rotated, 47, 24) + 10);
+        assert!(green(&rotated, 47, 31) > green(&cartesian, 47, 31) + 10);
+        renderer.grid_angle = 0.0;
+        assert_eq!(renderer.composite(), &cartesian[..]);
+
+        renderer.grid_enabled = false;
+        renderer.theme = Theme::preset("P7 Green").unwrap().with_amoled();
+        renderer.scope_alpha = 0.5;
+        renderer.premultiplied = true;
+        renderer.advance(&[[9.0, 11.0, 29.0, 17.0, 0.8]]);
+        let flash = renderer.flash.clone();
+        let glow = renderer.glow.clone();
+        let trace = renderer.composite().to_vec();
+        assert!(trace.chunks_exact(4).any(|pixel| pixel[1] > 10));
+        renderer.grid_angle = std::f32::consts::FRAC_PI_4;
+        assert_eq!(renderer.composite(), &trace[..],
+                   "grid-off angle changed trace, dither or glass bytes");
+        renderer.grid_enabled = true;
+        renderer.theme.grid_color = [0.0; 3];
+        assert_eq!(renderer.composite(), &trace[..],
+                   "enabled grid changed trace coordinates or energy");
+        assert_eq!(renderer.flash, flash);
+        assert_eq!(renderer.glow, glow);
+    }
 
     #[test]
     fn glass_alpha_carries_the_pane_and_opaque_bytes_hold() {

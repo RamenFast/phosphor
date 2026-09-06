@@ -144,6 +144,67 @@ fn sweep_stream_matches() {
 }
 
 #[test]
+fn grid_angle_offscreen_cpu_gpu_parity_and_reset() {
+    for (width, height, supersample) in [(80, 48, 1), (48, 80, 2)] {
+        let mut cpu = CpuRenderer::new(width, height, supersample);
+        let mut gpu = GpuRenderer::new_offscreen(
+            width as u32, height as u32, supersample as u32)
+            .expect("grid-angle parity gate requires an offscreen GPU");
+        assert_eq!(gpu.supersample(), supersample as u32);
+        let theme = phosphor_beam::Theme::custom([0.0; 3], [1.0; 3])
+            .with_amoled();
+        cpu.theme = theme;
+        gpu.theme = theme;
+        cpu.grid_spacing_fraction = 10.0 / width.min(height) as f32;
+        gpu.grid_spacing_fraction = cpu.grid_spacing_fraction;
+        let cpu_zero = cpu.composite().to_vec();
+        let gpu_zero = gpu.composite_and_read();
+        for angle in [0.0, std::f32::consts::FRAC_PI_4, 0.31, -0.31, 0.0] {
+            cpu.grid_angle = angle;
+            gpu.grid_angle = angle;
+            let cpu_frame = cpu.composite();
+            let gpu_frame = gpu.composite_and_read();
+            let worst = cpu_frame.iter().zip(&gpu_frame)
+                .map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+            assert!(worst <= 2,
+                    "grid angle {angle}, {width}x{height}, ss{supersample}: \
+                     worst channel delta {worst} exceeds 2 LSB");
+            if angle == 0.0 {
+                assert_eq!(cpu_frame, &cpu_zero[..]);
+                assert_eq!(gpu_frame, gpu_zero);
+            } else {
+                assert_ne!(cpu_frame, &cpu_zero[..]);
+                assert_ne!(gpu_frame, gpu_zero);
+            }
+        }
+        cpu.grid_enabled = false;
+        gpu.grid_enabled = false;
+        let theme = phosphor_beam::Theme::preset("P7 Green").unwrap()
+            .with_amoled();
+        cpu.theme = theme;
+        gpu.theme = theme;
+        let segments = [[9.0, 11.0, 29.0, 17.0, 0.8]];
+        cpu.advance(&segments);
+        gpu.advance(&segments);
+        let cpu_trace = cpu.composite().to_vec();
+        let gpu_trace = gpu.composite_and_read();
+        assert!(gpu_trace.chunks_exact(4).any(|pixel| pixel[1] > 10));
+        cpu.grid_angle = std::f32::consts::FRAC_PI_4;
+        gpu.grid_angle = cpu.grid_angle;
+        assert_eq!(cpu.composite(), &cpu_trace[..]);
+        assert_eq!(gpu.composite_and_read(), gpu_trace,
+                   "grid-off angle changed GPU trace or dither addresses");
+        cpu.grid_enabled = true;
+        gpu.grid_enabled = true;
+        cpu.theme.grid_color = [0.0; 3];
+        gpu.theme.grid_color = [0.0; 3];
+        assert_eq!(cpu.composite(), &cpu_trace[..]);
+        assert_eq!(gpu.composite_and_read(), gpu_trace,
+                   "enabled grid changed GPU trace or dither addresses");
+    }
+}
+
+#[test]
 fn noise_stream_matches_supersampled() {
     let mut seed = 0x9805F0u64;
     let frames: Vec<Vec<[f32; 5]>> = (0..5)

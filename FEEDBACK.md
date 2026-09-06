@@ -56,3 +56,4 @@ Rules:
 
 - 2026-09-05 [ask] Push the merged master branch to GitHub. Ben explicitly approves publication.
 - 2026-09-05 [ask] Reclaim main-drive space from old expendable files, with permission to inspect outside this repository.
+- 2026-09-06 [ask] Support centered Xy45 grid rotation in the shared CPU/GPU renderers for the mobile consumer, preserving zero-angle desktop output and uniform layout. Keep brightness coefficients unchanged until the required physical visibility experiment. Source and offscreen checks are recorded in [the grid receipt](docs/dev/GRID-ANGLE-2026-09-06.md), not as physical display acceptance.

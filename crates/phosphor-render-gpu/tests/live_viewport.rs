@@ -113,6 +113,35 @@ fn live_viewport_is_translation_only() {
 }
 
 #[test]
+fn grid_angle_live_viewport_preserves_origin_and_crop() {
+    let mut gpu = GpuRenderer::new_offscreen(SCOPE_W, SCOPE_H, 1)
+        .expect("grid-angle viewport gate requires an offscreen GPU");
+    gpu.advance(&[[31.0, 53.0, 109.0, 67.0, 0.8]]);
+    for angle in [0.0, std::f32::consts::FRAC_PI_4, 0.0] {
+        gpu.grid_angle = angle;
+        let reference = gpu.composite_and_read();
+        for (x0, visible_w) in [(ORIGIN_X, SCOPE_W), (SURFACE_W - 200, 200)] {
+            let surface = gpu.composite_into_read(
+                SURFACE_W, SURFACE_H,
+                (x0 as f32, ORIGIN_Y as f32,
+                 visible_w as f32, SCOPE_H as f32));
+            let live = region(&surface, x0, ORIGIN_Y, visible_w, SCOPE_H);
+            for row in 0..SCOPE_H {
+                let expected_start = (row * SCOPE_W * 4) as usize;
+                let live_start = (row * visible_w * 4) as usize;
+                let count = (visible_w * 4) as usize;
+                assert_eq!(&reference[expected_start..expected_start + count],
+                           &live[live_start..live_start + count],
+                           "angle {angle} changed local grid/trace/dither at row {row}");
+            }
+            let outside = region(&surface, 0, 0, x0, SURFACE_H);
+            assert!(outside.chunks_exact(4)
+                .all(|pixel| pixel[..3] == [0, 0, 0]));
+        }
+    }
+}
+
+#[test]
 fn live_clamp_crops_never_stretches() {
     let Some(mut gpu) = gpu_or_skip() else { return };
     gpu.grid_enabled = false;
