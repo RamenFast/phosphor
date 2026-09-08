@@ -810,6 +810,31 @@ hw_encode={}",
         pass.draw(0..3, 0..1);
     }
 
+    /// Retire live emission without reallocating textures or touching retained frames.
+    /// Queue ordering places this clear after prior work and before the next advance.
+    pub fn clear_energy(&mut self) {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("phosphor source energy reset"),
+        });
+        for view in &self.energy_views {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear live phosphor energy"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        }
+        self.queue.submit([encoder.finish()]);
+        self.current = 0;
+    }
+
     /// Resize the energy buffers (scope rect changed). Keeps the shed
     /// law: allocation failure drops supersampling before failing.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {

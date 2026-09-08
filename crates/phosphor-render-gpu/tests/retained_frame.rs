@@ -202,3 +202,30 @@ fn destination_opacity_recomposes_emission_not_an_opaque_rectangle() {
         "destination changes never overwrite retained appearance"
     );
 }
+
+#[test]
+fn source_reset_clears_both_live_sides_without_mutating_retained_pixels() {
+    let mut f = Fixture::new();
+    f.gpu.grid_enabled = false;
+    let held = f.retain();
+    let pixels = f.held(&held, 1.0, Inspection::default());
+    assert!(pixels.chunks_exact(4).any(|p| p[1] > 40));
+    // Empty input alone is not a source retirement: persistence keeps old emission.
+    f.gpu.advance(&[]);
+    let decayed = f
+        .gpu
+        .composite_into_read(W, H, (0.0, 0.0, W as f32, H as f32));
+    assert!(decayed.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+    f.gpu.clear_energy();
+    for _ in 0..3 {
+        let live = f
+            .gpu
+            .composite_into_read(W, H, (0.0, 0.0, W as f32, H as f32));
+        assert!(
+            live.chunks_exact(4).all(|p| p == [0, 0, 0, 255]),
+            "neither ping-pong texture may revive retired emission"
+        );
+        assert_eq!(f.held(&held, 1.0, Inspection::default()), pixels);
+        f.gpu.advance(&[]);
+    }
+}
