@@ -17,12 +17,16 @@
 use phosphor_beam::{beam_normalization, beam_sigma, glow_keep, Theme,
                     BEAM_RADIUS_SIGMAS, FLASH_KEEP};
 
+mod retained_frame;
+pub use retained_frame::{Inspection, RetainedFrame, RetainedPresenter, RetainedTransfer};
+
 const SEGMENT_STRIDE: u64 = 20; // p0.xy, p1.xy, intensity — five f32
 
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     energy_format: wgpu::TextureFormat,
+    retained_copy_supported: bool,
 
     width: u32,
     height: u32,
@@ -162,7 +166,8 @@ fn create_energy_pair(device: &wgpu::Device, format: wgpu::TextureFormat,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING,
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     };
     let pair = [device.create_texture(&descriptor),
@@ -194,8 +199,11 @@ impl GpuRenderer {
         // rg16float is core-spec renderable+blendable, but verify — the
         // fallback is rgba16float (wider, never wrong)
         let energy_format = Self::probe_energy_format(&adapter);
-        Self::build(device, queue, energy_format, width, height,
-                    supersample, wgpu::TextureFormat::Rgba8Unorm)
+        let mut renderer = Self::build(device, queue, energy_format, width, height,
+                    supersample, wgpu::TextureFormat::Rgba8Unorm)?;
+        renderer.retained_copy_supported = adapter.get_texture_format_features(energy_format).allowed_usages.contains(
+            wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING);
+        Ok(renderer)
     }
 
     /// The shell's live path: same passes, the caller's device (shared
@@ -211,6 +219,8 @@ impl GpuRenderer {
         let mut renderer = Self::build(device, queue, energy_format,
                                        width, height, supersample,
                                        surface_format)?;
+        renderer.retained_copy_supported = adapter.get_texture_format_features(energy_format).allowed_usages.contains(
+            wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING);
         renderer.hardware_encodes = surface_format.is_srgb();
         renderer.timer = GpuTimer::new(&renderer.device, &renderer.queue);
         eprintln!(
@@ -472,6 +482,7 @@ hw_encode={}",
             device,
             queue,
             energy_format,
+            retained_copy_supported: false,
             width,
             height,
             supersample: effective_supersample,
