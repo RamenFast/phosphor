@@ -6,6 +6,7 @@ use crate::{float_bytes, GpuRenderer};
 pub enum RetainedTransfer {
     HardwareSrgb,
     ManualSdr,
+    LinearScRgb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,7 +135,9 @@ impl GpuRenderer {
             }
         };
         frame.data = self.composite_data((0.0, 0.0));
-        frame.transfer = if self.hardware_encodes {
+        frame.transfer = if self.output_transfer >= 1.5 {
+            RetainedTransfer::LinearScRgb
+        } else if self.hardware_encodes || self.output_transfer >= 0.5 {
             RetainedTransfer::HardwareSrgb
         } else {
             RetainedTransfer::ManualSdr
@@ -225,7 +228,13 @@ impl GpuRenderer {
         let inspection = inspection.bounded();
         let mut data = frame.data;
         data[21] = scope_alpha.clamp(0.0, 1.0);
-        data[24] = if presenter.format.is_srgb() { 1.0 } else { 0.0 };
+        data[24] = if presenter.format == wgpu::TextureFormat::Rgba16Float {
+            2.0
+        } else if presenter.format.is_srgb() {
+            1.0
+        } else {
+            0.0
+        };
         let buffer = |label, values: &[f32]| {
             let b = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),

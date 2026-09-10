@@ -209,7 +209,7 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let noise = fract(sin(dot(local, vec2f(12.9898, 78.233)))
                       * 43758.5453);
     let brightness = max(color.r, max(color.g, color.b));
-    let dither_gate = smoothstep(0.0, 0.004, brightness);
+    let dither_gate = select(smoothstep(0.0, 0.004, brightness), 0.0, composite.hw_encode >= 1.5);
     // glass: the pane is scope_alpha; the beam's own light raises opacity
     let alpha = clamp(composite.scope_alpha
                       + (1.0 - composite.scope_alpha) * brightness * 2.0,

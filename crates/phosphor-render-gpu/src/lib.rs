@@ -64,6 +64,9 @@ pub struct GpuRenderer {
     /// NOT apply its manual gamma (double-encode washes the beam —
     /// wave-2.5 receipt). Offline stays false → bytes unchanged.
     pub hardware_encodes: bool,
+    /// 0 manual SDR, 1 hardware sRGB, 2 linear scRGB. Packed into hw_encode.
+    pub output_transfer: f32,
+    pub output_format: wgpu::TextureFormat,
     /// Display pixels per logical point for the LIVE path. v3 traced in
     /// logical px with `pixel_scale = scale·supersample`; v4 traces in
     /// physical px, so σ needs the scale factor separately or HiDPI
@@ -222,6 +225,13 @@ impl GpuRenderer {
         renderer.retained_copy_supported = adapter.get_texture_format_features(energy_format).allowed_usages.contains(
             wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING);
         renderer.hardware_encodes = surface_format.is_srgb();
+        renderer.output_transfer = if surface_format == wgpu::TextureFormat::Rgba16Float {
+            2.0
+        } else if surface_format.is_srgb() {
+            1.0
+        } else {
+            0.0
+        };
         renderer.timer = GpuTimer::new(&renderer.device, &renderer.queue);
         eprintln!(
             "phosphor: scope {}x{} ss{} energy {:?} surface {:?} \
@@ -511,6 +521,8 @@ hw_encode={}",
             grid_angle: 0.0,
             scope_alpha: 1.0,
             hardware_encodes: false,
+            output_transfer: 0.0,
+            output_format: composite_format,
             display_scale: 1.0,
             timer: None,
         })
@@ -710,7 +722,7 @@ hw_encode={}",
             // the WGSL field is i32; smuggle the bit pattern through
             f32::from_bits(self.supersample),
             self.scope_alpha, origin.0, origin.1,
-            if self.hardware_encodes { 1.0 } else { 0.0 },
+            self.output_transfer,
             self.grid_angle, 0.0, 0.0,
         ]
     }
@@ -1040,6 +1052,7 @@ mod tests {
         gpu.grid_enabled = false;
         gpu.scope_alpha = 0.4;
         gpu.hardware_encodes = true;
+        gpu.output_transfer = 1.0;
         let before = gpu.composite_data((137.0, 41.0));
         let expected: [f32; 28] = [
             0.1, 0.2, 0.3, 0.0, 0.4, 0.5, 0.6, 0.0,
