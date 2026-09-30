@@ -1,6 +1,6 @@
 ---
 name: desktop-ui
-description: Inspect and drive native Sway/SwayFX windows with explicit sockets, screenshots, clicks, drags, wheel scrolling, and keyboard input. Verify gestures through application state. Use private native compositors for regression tests.
+description: "Sway windows, screenshots, clicks, keys; GUI tests without focus theft (private compositor, Xvfb). Verify via app state."
 ---
 
 # Native desktop UI control
@@ -110,6 +110,18 @@ Check its adapter and per-process DRM engine counters before describing a measur
 - A real menu-selection check must click an item. Opening the menu alone misses focus loss, stale coordinates, and swallowed releases.
 - A Wayland secondary window is not an X11 override-redirect popup. The compositor owns its position and focus.
 - Phosphor scope snapshot omits desktop chrome. Use the compositor screenshot for menu, toolbar, focus-rim, and window-placement claims.
+
+## X11 and the live desktop
+
+Xvfb proves the X11 path, not Wayland. Strip inherited Wayland routes so toolkit selection cannot escape to Ben's desktop:
+
+```bash
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET xvfb-run -a -s "-screen 0 2560x1440x24" <app>
+```
+
+Capture the private display explicitly. An unscoped screenshot can capture Ben's active desktop. Keep test audio muted: changing the display does not isolate audio.
+
+Do not change global focus policy or move Ben's windows to hide a test. A launch followed by refocusing can still interrupt a fullscreen game. If isolation cannot exercise the requested behavior, record that limit before choosing a live-desktop action.
 
 ## Recovery and limits
 
