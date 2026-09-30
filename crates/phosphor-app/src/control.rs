@@ -630,9 +630,9 @@ mod tests {
             }
             _ => panic!("volume"),
         }
-        match verb_of(r#"{"op":"ctl","verb":"gain","args":{"value":9.0}}"#) {
+        match verb_of(r#"{"op":"ctl","verb":"gain","args":{"value":25.0}}"#) {
             ControlVerb::Gain { value, auto } => {
-                assert_eq!(value, Some(7.0));
+                assert_eq!(value, Some(crate::protocol::GAIN_MAX));
                 assert!(!auto);
             }
             _ => panic!("numeric gain"),

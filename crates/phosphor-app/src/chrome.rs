@@ -272,7 +272,10 @@ impl Shell {
             let mut gain = if auto_gain { self.effective_gain } else { self.settings.gain };
             let mut text_ids = std::mem::take(&mut self.text_focus_ids);
             if data_slider(ui, SliderSpec {
-                name: if auto_gain { "Gain\nAUTO" } else { "Gain" }, minimum: 0.1, maximum: 7.0,
+                name: if auto_gain { "Gain\nAUTO" } else { "Gain" },
+                minimum: crate::protocol::GAIN_MIN as f32,
+                maximum: crate::protocol::GAIN_MAX as f32,
+                logarithmic: true,
                 tooltip: "Deflection scale — ×1 is unity; also mouse \
                           scroll over the scope",
                 enabled: !auto_gain,
@@ -284,7 +287,7 @@ impl Shell {
             }
             let mut glow = self.settings.persistence;
             if data_slider(ui, SliderSpec {
-                name: "Glow", minimum: 0.0, maximum: 0.98,
+                name: "Glow", minimum: 0.0, maximum: 0.98, logarithmic: false,
                 tooltip: "Phosphor persistence — how long trails linger",
                 enabled: true,
                 display: |v| format!("{:.0} %", v * 100.0),
@@ -295,7 +298,7 @@ impl Shell {
             }
             let mut beam = self.settings.beam_energy;
             if data_slider(ui, SliderSpec {
-                name: "Beam", minimum: 1.0, maximum: 30.0,
+                name: "Beam", minimum: 1.0, maximum: 30.0, logarithmic: false,
                 tooltip: "Beam brightness budget — higher keeps fast \
                           strokes visible",
                 enabled: true,
@@ -2127,6 +2130,8 @@ struct SliderSpec<'a> {
     name: &'a str,
     minimum: f32,
     maximum: f32,
+    /// log track so wide ranges (gain 0.1..20) keep fine control near x1
+    logarithmic: bool,
     tooltip: &'a str,
     enabled: bool,
     /// real-unit readout ("×2.13", "71 %", "1.6 px") — the old opaque
@@ -2140,7 +2145,8 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
                text_ids: &mut std::collections::HashSet<egui::Id>)
                -> bool {
     let SliderSpec {
-        name, minimum, maximum, tooltip, enabled, display, drag_speed,
+        name, minimum, maximum, logarithmic, tooltip, enabled, display,
+        drag_speed,
     } = spec;
     let mut changed = false;
     control_group(ui, name.trim_end_matches("\nAUTO"), 218.0, |ui| {
@@ -2149,6 +2155,7 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
         ui.spacing_mut().slider_width = 100.0;
         changed |= ui
             .add(egui::Slider::new(value, minimum..=maximum)
+                 .logarithmic(logarithmic)
                  .show_value(false)
                  .trailing_fill(true))
             .on_hover_text(tooltip)

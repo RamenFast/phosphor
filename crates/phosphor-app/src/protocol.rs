@@ -12,6 +12,11 @@
 
 use serde_json::{Value, json};
 
+/// Manual gain (zoom) range. 20x gives mobile parity for manual zoom.
+/// Every desktop gain entry point (scroll, slider, ctl, wire) clamps here.
+pub const GAIN_MIN: f64 = 0.1;
+pub const GAIN_MAX: f64 = 20.0;
+
 /// Version of the ctl/tap protocol itself (independent of the app
 /// version). Bump when the wire shape changes incompatibly.
 pub(crate) const PROTOCOL_VERSION: u32 = 1;
@@ -228,7 +233,7 @@ impl CtlRequest {
                                 "gain needs a number or `auto`, e.g. \
                                  `phosphor ctl gain 1.5`",
                             )?
-                            .clamp(0.1, 7.0),
+                            .clamp(GAIN_MIN, GAIN_MAX),
                     ),
                     auto: false,
                 },
@@ -336,7 +341,7 @@ impl CtlRequest {
                                         "phosphor ctl gain 1.5",
                                     )
                                 })?
-                                .clamp(0.1, 7.0),
+                                .clamp(GAIN_MIN, GAIN_MAX),
                         ),
                         auto: false,
                     }
