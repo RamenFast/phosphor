@@ -696,3 +696,10 @@ Not seen: the float over a real game with music (the stage plays only a silent t
 `float backing trace` then `float on` → `phosphor-float` with `backing: trace`; off; backing back to vignette; M → `border none`, M →
 `pixel` 2; quit, phosphor dumps 31 → 31. Installed by `dpkg -i` 14:09:53; `/usr/bin/phosphor` sha256 fa263529… == the smoked binary.
 No Phosphor of Ben's was running.
+
+## The 4.12.1 package (2026-12-08 14:15 PST)
+
+`packaging/dist/phosphor_4.12.1_amd64.deb` at 57849b9 (Version 4.12.1, sha256 00f950b7…). Its binary on the stage: `--version` 4.12.1;
+float on → `phosphor-float`, off; M → `border none`, M → `pixel` 2; 164.6 fps; quit, phosphor dumps 31 → 31. Installed by `dpkg -i`
+14:15:14; `/usr/bin/phosphor` sha256 27c6c6d8… == the smoked binary. No Phosphor of Ben's was running. The rail's new cover for a scoped
+player is not seen here (no MPRIS player on the stage's bus).
