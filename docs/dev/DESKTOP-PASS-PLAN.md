@@ -230,3 +230,15 @@ Supersedes design 3.1's bottom rail and item 23's row. His words: "I would like 
   the track card and a stats plate that would meet it step under it; drawers that would lie on it start under it.
 - Stats are one place, top middle (`on_picture::stats_plate`). Auto gain is a menu row again (`toggle_auto_gain`, one path for the chip and the row).
 - Not done: a transport in the mini (its sheet has none); the card on the right for right-handed layouts; art larger than 56.
+
+## Part J: the rail returns (4.13.1, Ben 2026-12-08 15:14)
+
+Part I's deck card shipped at 15:07 and he looked at it on his own screen: "this just isn't looking quite right... seems like a block
+that's out of place in the top left"; "I actually agree with your origional style choice of having the playback on the bottom now";
+"I'll leave the design of that totally up to you. other stuff working well though".
+
+- Design 3.1's bottom rail and item 23's row stand again, byte for byte as 4.12.2 had them (`controls.rs`, `rail.rs`, `player.rs` from `fa109b8`).
+  The full width is the seek line's: that is what the room to the right of the buttons is for.
+- Part I's other lines stay: stats top middle, the Auto gain row, the keys card's groups, the manual.
+- Not done, on purpose: a second redesign of the rail in the same hour. If the room right of an external player's three buttons still
+  reads as dead to him, the next try is the transport centred in the rail, shown to him as a picture first.

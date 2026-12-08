@@ -3167,7 +3167,7 @@ impl Shell {
                 && !frame.is_some_and(|frame| frame.hint)
             {
                 crate::on_picture::stats(
-                    &painter, square, mode, &stats, opacity, None);
+                    &painter, square, mode, &stats, opacity);
             }
             if let Some(frame) = frame {
                 crate::on_picture::place_frame(&painter, square, frame);
@@ -3946,16 +3946,9 @@ impl Shell {
                 self.chrome_fade(ctx, scope_area, editing)
             };
             // what is written on the picture sits where the chrome
-            // leaves it bare: under the strip, and under or beside the
-            // deck card in its top-left corner
-            let picture = crate::controls::uncovered(scope_area, chrome);
-            let deck = rail_shown.then(|| self.deck_kind(scope_area));
-            let deck_shadow = deck.map(|(class, local)|
-                crate::controls::deck_shadow(scope_area, chrome, class, local));
-            let under_deck = egui::Rect::from_min_max(
-                egui::pos2(picture.left(),
-                           deck_shadow.map_or(picture.top(), |card| card.bottom())),
-                picture.max);
+            // leaves it bare
+            let picture = crate::controls::uncovered(
+                scope_area, chrome, rail_shown);
             let central = egui::CentralPanel::default()
                 .frame(egui::Frame::NONE);
             central.show(ctx, |ui| {
@@ -4092,16 +4085,9 @@ impl Shell {
                     self.player.overlay_visible()
                 {
                     // the full window's card: art, title and the line
-                    // under it on the picture's scrim, top-left. While
-                    // the deck card is up it says the same thing in the
-                    // same corner, so this one shows as that one leaves.
-                    let opacity = if deck.is_some() {
-                        opacity * (1.0 - chrome.clamp(0.0, 1.0))
-                    } else {
-                        opacity
-                    };
+                    // under it on the picture's scrim, top-left
                     crate::on_picture::track_card(
-                        ui.painter(), under_deck,
+                        ui.painter(), picture,
                         &crate::on_picture::TrackCard {
                             title: &title,
                             subtitle: subtitle.as_deref(),
@@ -4207,7 +4193,7 @@ impl Shell {
                         drops: self.dropped_frames,
                     };
                     crate::on_picture::stats(
-                        ui.painter(), picture, mode, &stats, 1.0, deck_shadow);
+                        ui.painter(), picture, mode, &stats, 1.0);
                 }
                 // compose: the instruction sits at the centre of the
                 // empty scope in the data style and fades on the first
@@ -4258,7 +4244,7 @@ impl Shell {
                     }
                 }
             });
-            // the strip and the deck card over the scope (items 25, 23, 26)
+            // the strip and the rail over the scope (items 25, 23, 26)
             if chrome > 0.0 {
                 let fill = crate::controls::chrome_fill(
                     self.active_palette.surface,
@@ -4266,10 +4252,9 @@ impl Shell {
                 crate::controls::chrome_area(
                     ctx, "strip", crate::controls::strip_bar(scope_area),
                     fill, chrome, |ui| self.ui_strip(ui));
-                if let Some((class, local)) = deck {
+                if rail_shown {
                     crate::controls::chrome_area(
-                        ctx, "rail",
-                        crate::controls::deck_card(scope_area, class, local),
+                        ctx, "rail", crate::controls::rail_bar(scope_area),
                         fill, chrome, |ui| self.ui_rail(ui));
                 }
             }

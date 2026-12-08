@@ -472,25 +472,17 @@ pub(crate) enum Side {
 }
 
 /// Where a drawer lies over the scope (item 31): against its side,
-/// `width` wide but never wider than the window, from under the strip to
-/// the window's floor. `deck` is the deck card's width while it shows: a
-/// drawer that would lie on the card starts under it (the left one
-/// always, the right one in a window narrow enough for the two to meet),
-/// so the three never share a pixel and the strip's and the card's
-/// buttons stay in reach. `slide` 0..=1 is how far it has come in from
-/// its side.
-pub(crate) fn drawer_rect(window: Rect, side: Side, width: f32, deck: Option<f32>,
+/// `width` wide but never wider than the window, and between the strip
+/// and the rail (the rail's 40 px only while the rail shows), so the
+/// three never share a pixel and the strip's own buttons stay in
+/// reach. `slide` 0..=1 is how far it has come in from its side.
+pub(crate) fn drawer_rect(window: Rect, side: Side, width: f32, rail: bool,
                           slide: f32) -> Rect {
-    use crate::controls::{DECK_HEIGHT, STRIP_HEIGHT};
+    use crate::controls::{RAIL_HEIGHT, STRIP_HEIGHT};
     let width = width.min(window.width());
     let hidden = (1.0 - slide.clamp(0.0, 1.0)) * width;
-    let meets_card = deck.is_some_and(|card| match side {
-        Side::Left => true,
-        Side::Right => window.right() - width < window.left() + card,
-    });
-    let under_card = if meets_card { DECK_HEIGHT } else { 0.0 };
-    let top = (window.top() + STRIP_HEIGHT + under_card).min(window.bottom());
-    let bottom = window.bottom();
+    let top = (window.top() + STRIP_HEIGHT).min(window.bottom());
+    let bottom = (window.bottom() - if rail { RAIL_HEIGHT } else { 0.0 }).max(top);
     let left = match side {
         Side::Left => window.left() - hidden,
         Side::Right => window.right() - width + hidden,
@@ -761,7 +753,7 @@ pub(crate) fn right_drawer(manual: bool, settings: bool, showed_manual: bool)
 
 /// The manual's prose (item 33): each section's head and its text,
 /// in the app's own voice. Things are named as the strip and the
-/// deck card show them.
+/// rail show them.
 pub(crate) fn manual_prose() -> [(&'static str, String); 7] {
     [
         ("The scope", "In XY mode the left channel moves the beam horizontally, the \
@@ -774,15 +766,13 @@ pub(crate) fn manual_prose() -> [(&'static str, String); 7] {
           strip picks what to scope: an output (everything playing on it), one \
           application, or a microphone. Picking a source starts scoping it; opening a \
           file pauses scoping and plays instead — the chip always shows what actually \
-          feeds the beam. VACUUM (the {} lamp on the deck card) plays sound as light \
+          feeds the beam. VACUUM (the {} lamp in the rail) plays sound as light \
           only: the track or app pours into a silent sink and nothing reaches the \
           speakers. Sound is always restored — even after a crash.", icon::PROHIBIT)),
         ("Player", "Open a file (O) and the folder becomes a playlist: gapless, \
-          shuffle, repeat, seek, cover art. The deck card hangs under the strip's \
-          left end: the cover, previous, play and next, the title and the time, its \
-          bottom edge the seek line. The rest of the window is the scope's. Space is \
-          play/pause. Media keys work — and when you're scoping another player, the \
-          card shows that player's cover and drives it instead.".to_string()),
+          shuffle, repeat, seek, cover art. Space is play/pause. Media keys work — and \
+          when you're scoping another player, the transport drives that player \
+          instead.".to_string()),
         ("Kits & postcards", "A .phoskit is a chain of signal transforms (rotate, \
           widen, ring-mod, delay…) that bends whatever plays — drop one on the window \
           to wear it. The kit editor composes chains against the live beam. A .phos \
@@ -1757,7 +1747,7 @@ pub(crate) mod tests {
         let output = ctx.run(raw, |ctx| {
             let window = ctx.content_rect();
             let sheet = Sheet {
-                rect: drawer_rect(window, Side::Right, DRAWER_WIDTH, None, 1.0),
+                rect: drawer_rect(window, Side::Right, DRAWER_WIDTH, false, 1.0),
                 side: Side::Right, fill: view.palette.surface,
             };
             settings_drawer(ctx, &mut view, sheet);
@@ -2360,13 +2350,6 @@ pub(crate) mod tests {
         pub out: PlaylistOut,
     }
 
-    /// The local deck's card width in `window`, as the shell asks it.
-    fn deck_width_in(window: Rect) -> f32 {
-        crate::controls::deck_width(
-            crate::controls::SizeClass::of(window.width(), window.height()), true)
-            .min(window.width())
-    }
-
     pub(crate) fn drawers_frame(ctx: &egui::Context, raw: egui::RawInput,
                                 settings_open: bool,
                                 playlist: Option<&PlaylistModel>, rail: bool)
@@ -2387,7 +2370,6 @@ pub(crate) mod tests {
         let mut out = PlaylistOut::default();
         let output = ctx.run(raw, |ctx| {
             let window = ctx.content_rect();
-            let rail = rail.then(|| deck_width_in(window));
             if settings_open {
                 let rect = drawer_rect(window, Side::Right, DRAWER_WIDTH, rail, 1.0);
                 settings_drawer(ctx, &mut view,
@@ -2420,10 +2402,9 @@ pub(crate) mod tests {
 
     /// Item 31: the drawers lie over the scope. At every width, with
     /// either drawer, both or none, the scope is the whole window; each
-    /// drawer stands against its side from under the strip (or under the
-    /// deck card, where it would lie on it) to the floor, as wide as the
-    /// design says or as the window, never wider, and the two never share
-    /// a pixel with each other, the strip or the card.
+    /// drawer stands against its side between the strip and the rail,
+    /// as wide as the design says or as the window, never wider, and
+    /// the two never share a pixel with each other or with the bars.
     #[test]
     fn a_drawer_lies_over_the_scope_and_never_moves_it() {
         let rows = rows();
@@ -2448,28 +2429,23 @@ pub(crate) mod tests {
                     assert_eq!(frame.scope, window, "the scope is the window: {case}");
                     assert_eq!((frame.settings.is_some(), frame.playlist.is_some()),
                                (settings, playlist), "the drawers are areas: {case}");
+                    let bottom = 600.0 - if rail { 40.0 } else { 0.0 };
                     let strip = crate::controls::strip_bar(window);
-                    let card = crate::controls::deck_card(
-                        window, crate::controls::SizeClass::of(width, 600.0), true);
-                    assert_eq!(card.height(), 68.0);
+                    let bar = crate::controls::rail_bar(window);
                     if let Some(rect) = frame.settings {
-                        // under the card only where the two would meet
-                        let left = width - DRAWER_WIDTH.min(width);
-                        let top = if rail && left < card.right() { 104.0 } else { 36.0 };
                         let expect = Rect::from_min_max(
-                            pos2(left, top), pos2(width, 600.0));
+                            pos2(width - DRAWER_WIDTH.min(width), 36.0), pos2(width, bottom));
                         assert_eq!(rect, expect, "settings: {case}");
                     }
                     if let Some(rect) = frame.playlist {
-                        let top = if rail { 104.0 } else { 36.0 };
                         let expect = Rect::from_min_max(
-                            pos2(0.0, top), pos2(PLAYLIST_WIDTH.min(width), 600.0));
+                            pos2(0.0, 36.0), pos2(PLAYLIST_WIDTH.min(width), bottom));
                         assert_eq!(rect, expect, "playlist: {case}");
                     }
                     for rect in frame.settings.iter().chain(&frame.playlist) {
                         assert!(rect.width() <= width, "{case}");
                         assert!(!overlap(*rect, strip), "under the strip: {case}");
-                        assert!(!rail || !overlap(*rect, card), "clear of the card: {case}");
+                        assert!(!rail || !overlap(*rect, bar), "under the rail: {case}");
                     }
                     if let (Some(a), Some(b)) = (frame.settings, frame.playlist) {
                         assert!(!overlap(a, b), "the drawers apart: {case}");
@@ -2484,8 +2460,8 @@ pub(crate) mod tests {
     #[test]
     fn a_drawer_slides_in_from_its_side() {
         let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 600.0));
-        let right = |slide| drawer_rect(window, Side::Right, DRAWER_WIDTH, Some(408.0), slide);
-        let left = |slide| drawer_rect(window, Side::Left, PLAYLIST_WIDTH, Some(408.0), slide);
+        let right = |slide| drawer_rect(window, Side::Right, DRAWER_WIDTH, true, slide);
+        let left = |slide| drawer_rect(window, Side::Left, PLAYLIST_WIDTH, true, slide);
         assert_eq!(right(0.0).left(), 1100.0);
         assert_eq!(right(0.5).left(), 1100.0 - 160.0);
         assert_eq!(right(1.0).left(), 1100.0 - 320.0);
@@ -2637,7 +2613,7 @@ pub(crate) mod tests {
                 let mut scope = Rect::NOTHING;
                 let output = ctx.run(input(width, 2400.0), |ctx| {
                     let rect = drawer_rect(ctx.content_rect(), Side::Right, DRAWER_WIDTH,
-                                           None, 1.0);
+                                           true, 1.0);
                     manual_drawer(ctx, &palette,
                                   Sheet { rect, side: Side::Right, fill: palette.surface },
                                   false);
@@ -2653,7 +2629,7 @@ pub(crate) mod tests {
             assert_eq!(scope, window, "the scope is the window at {width}");
             let drawer = ctx.memory(|memory| memory.area_rect(Id::new("manual")))
                 .expect("the manual is an area");
-            assert_eq!(drawer, drawer_rect(window, Side::Right, DRAWER_WIDTH, None, 1.0),
+            assert_eq!(drawer, drawer_rect(window, Side::Right, DRAWER_WIDTH, true, 1.0),
                        "the manual is the right drawer at {width}");
             let texts = painted_text(&output);
             assert!(texts.iter().any(|t| t.text == "Manual"), "its head at {width}");
@@ -2690,7 +2666,7 @@ pub(crate) mod tests {
             for _ in 0..3 {
                 output = Some(ctx.run(input(width, 2400.0), |ctx| {
                     let rect = drawer_rect(ctx.content_rect(), Side::Right, DRAWER_WIDTH,
-                                           None, 1.0);
+                                           true, 1.0);
                     manual_drawer(ctx, &palette,
                                   Sheet { rect, side: Side::Right, fill: palette.surface },
                                   false);

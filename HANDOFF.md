@@ -1,5 +1,22 @@
 # Handoff — next session starts here
 
+## v4.13.1 CUT, not published (December 8, 2026 — the rail is back on the bottom)
+
+Branch `nexus/desktop-pass`, on top of 4.13.0 (`3d13a53`). Nothing is pushed or tagged.
+
+Ben, 15:14, with 4.13.0 on his own screen: "I actually agree with your origional style choice of having the playback on the bottom now,
+this just isn't looking quite right... seems like a block that's out of place in the top left... I'll leave the design of that totally up
+to you. other stuff working well though".
+
+- **The transport is the bottom rail again**, as 4.12.2 had it: 40 high across the window, cover 28, previous / play / next, title, time,
+  the deck's controls at the right end, the seek hairline on its top edge. `controls.rs`, `rail.rs` and `player.rs` are 4.12.2's files;
+  `deck_card`, `deck_width`, `deck_shadow`, `Shell::deck_kind` and `Rail::bottom_edge` are gone. Drawers lie between the strip and the rail
+  again; the track card is top-left under the strip whenever it shows.
+- **Kept from 4.13.0:** the Auto gain row in the menu, stats top-middle (`on_picture::stats_plate`, now without the card to step under),
+  the keys card's Float and Desk groups, the manual's Float section and right-click paragraph, the Max FPS hover text, the title bar.
+- The lesson, for the next design call: he drew the top-left card himself and still found it wrong on glass. A layout is judged on his
+  screen, not from the sketch; ship the small test before the polish around it.
+
 ## v4.13.0 CUT, not published (December 8, 2026 — the deck card, top-left)
 
 Branch `nexus/desktop-pass`, on top of 4.12.2 (`fa109b8`). Nothing is pushed or tagged. Ben's 14:41 list on 4.12 (FEEDBACK.md, 12-08).

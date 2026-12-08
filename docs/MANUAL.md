@@ -6,18 +6,15 @@ opens them in a drawer, and `?` shows the keys.
 
 ## The window
 
-The scope is the whole window. Two things lie over it:
+The scope is the whole window. Two thin rows lie over it:
 
 - **The strip** (top): the LIVE lamp, the source chip, the MODE chip,
   the GAIN / GLOW / BEAM chips, then snapshot, clip, float, mini, the
   manual and settings.
-- **The deck card** (4.13; hanging under the strip's left end, while a
-  track is loaded or another player is linked): the cover, previous /
-  play / next, then volume, vacuum, shuffle, repeat and the playlist;
-  under them title — artist and the time. The seek line is the card's
-  bottom edge: click or drag it. Everything right of the card and under
-  it is the scope's (through 4.12 this was a rail along the whole bottom
-  edge).
+- **The rail** (bottom, while a track is loaded or another player is
+  linked): cover art, previous / play / next, title — artist, time,
+  volume, vacuum, shuffle, repeat, the playlist. The seek line is the
+  rail's top edge: click or drag it.
 
 On a desk that draws title bars, the window wears one: Phosphor asks for
 no frame of its own outside the mini.
@@ -29,10 +26,10 @@ scope is silent or paused (there is nothing to watch then).
 Settings → Window → *Controls: Always* keeps them up.
 
 Narrow windows keep what fits, on purpose. Under 900 px the readout
-chips leave the strip (Settings → Signal has them too) and the card's
+chips leave the strip (Settings → Signal has them too) and the rail's
 volume, shuffle and repeat move to the right-click menu. Under 560 px,
 or under 420 px tall, the strip is LIVE, mode, mini and settings, and
-the card is the cover, previous / play / next, the title and the time.
+the rail is play, title and time.
 
 **Right-click** on the scope opens the menu: the transport, Mode, Beam,
 Theme, **Auto gain**, Grid, Glass, Stats, then open, compose, snapshot,
@@ -63,7 +60,7 @@ The chip always names **what actually feeds the beam**; when a silent source has
 scope says `no signal · <source>` instead of leaving you a black
 mystery. The **LIVE** lamp toggles capture; off costs ~0% CPU. With
 a track loaded, LIVE pauses it and scopes the source; play on the
-deck card takes the beam back.
+rail takes the beam back.
 
 **Mix several apps** ("Mix several apps…" at the bottom of the source
 list):
@@ -93,14 +90,14 @@ Open a file (`O`, the folder button, drag-and-drop, or
 to the running window and focuses it). The folder becomes a playlist:
 **gapless** transitions, shuffle, repeat off/all/one, seek with a
 250 ms debounce, per-stream volume (cubic taper, % readout), embedded
-cover art on the deck card, artist/title fading in on the scope.
+cover art in the rail, artist/title fading in on the scope.
 
 Space is play/pause — and it arbitrates the beam: resuming a track
 takes the beam back from capture; picking a capture source pauses the
 track. One source of truth, no double-feeds.
 
 **When the beam scopes another player** (Spotify, a browser tab…), the
-deck card shows *that* player's cover, title and artist (hover names the
+rail shows *that* player's cover, title and artist (hover names the
 player) and its buttons **drive it** over MPRIS. On whole-output capture it links
 whoever is actually playing.
 
@@ -223,7 +220,7 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
 - **Glass** (Settings → Look) — the pane goes translucent: the beam draws
   over whatever is behind the window. Tint per theme, 1% steps.
   Pairs dangerously well with mini.
-- **F11** — fullscreen: the same strip and deck card, fading 2 s after
+- **F11** — fullscreen: the same strip and rail, fading 2 s after
   the pointer rests, so the transport is a nudge away. Esc leaves. Glass
   shows nothing behind a fullscreen window on Sway: the compositor
   paints black under it.
@@ -348,7 +345,7 @@ everywhere regardless. [applet/README.md](../applet/README.md).
 - **A vacuumed app lost its sound after a crash** → launch Phosphor
   once; the startup sweep restores every stray stream. That's the law.
 - **Media keys fight another player** → both own MPRIS; the desktop
-  routes keys to the most recent. Phosphor's deck card drives the
+  routes keys to the most recent. Phosphor's rail drives the
   *scoped* player either way.
 
 ---
