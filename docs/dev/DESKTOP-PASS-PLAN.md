@@ -189,3 +189,13 @@ Greenhouse module `35-phosphor`. Both are proven on a stage first.
   The main window keeps `Rgb10a2Unorm`. Its Glass tint therefore also has
   only those four steps of transparency to the desktop; nobody has compared
   that with an 8-bit surface yet. Open for 4.9.0: look at Glass on both.
+
+## Part F: 4.9.0, what changed before the layout (2026-12-08 01:24)
+
+- **Item 7 (no Sway border on the mini) is not built.** A `for_window` rule
+  runs once per window, so the full window would lose its border after the
+  first mini visit; and the border is there because our compositor keeps
+  server-side frames on floating windows by design (68ff16f2), which is
+  Ben's spec. Evidence in REPRO, "Item 7". His call whether the mini is an
+  exception; if yes, the exemption belongs in the compositor, not in a rule
+  and not in Phosphor.

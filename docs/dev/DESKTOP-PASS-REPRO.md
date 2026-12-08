@@ -442,3 +442,19 @@ The binary taken out of the package (`dpkg-deb -x`, stripped), run on the headle
 Not done with the package: an install, a run on Ben's desk, anything under a real game.
 
 A miss on the way: 8113b1b tracked a 32-line Python stage helper and conformance C11 (no tracked `*.py`) went red for two commits (ab057c9, 97f75cf) before 018f45f renamed it. I had chained a commit behind the gates without reading the line.
+
+## Item 7, the mini's border: not built, and why (2026-12-08 01:22-01:24 PST)
+
+Design item 7 wanted the mini to set its title to `Phosphor · mini` and a Sway rule `for_window [… title="^Phosphor · mini$"] border none`. Tested before any code.
+
+Seen on the stage (SwayFX `0.6-4c11a202`, branch `nexus`, the build Ben runs):
+
+- A foot window whose title I can set from a fifo, with the rule added over IPC. Title `Phosphor` → `Phosphor · mini`: `border` went `pixel` → `none`. So a rule does fire on a title change.
+- Title back to `Phosphor`: `border` stayed `none`. Second visit and second return: `none` both times. The full window never gets its 2 px back.
+- Why, in the source (`sway/tree/view.c:571`, `view_execute_criteria`): each rule runs once per window (`view_has_executed_criteria` → skip). A second rule for `^Phosphor$` would have run at map and never again.
+- Phosphor 4.8.0 itself, `M` four times with `WAYLAND_DEBUG=1`: the mini already asks for no decorations (`zxdg_toplevel_decoration_v1.set_mode(1)` on each entry, `set_mode(2)` on each return; `shell.rs` `set_mini_mode` calls `set_decorations(false)`). The compositor never answers with `configure(1)`, and the tree reads `border: pixel`, width 2, in full and in mini alike.
+- Why: our own compositor patch 68ff16f2, "keep server-side titlebar+border on floating windows that prefer CSD" (`nexus_force_ssd()`, three call sites; `NEXUS_FORCE_SSD=0` is stock behaviour). On stock Sway a floating window that asks for client-side decorations loses the border; ours keeps it on purpose.
+
+So the border on the mini is two of Ben's own rules working: the Greenhouse rule (`floating enable, border pixel 2`, R-028) and the compositor's "every window keeps the frame, even apps that draw their own". The title rule cannot do the job, and anything that can (Phosphor talking to Sway's IPC on each switch, or an exemption in the compositor for a window that first asked for server-side and later asks for client-side) is an exception to a rule he set. Not built. Asked him; my own read is that the mini is a window on his desk and wears the frame, and the float is the bare one.
+
+Not done: the mini's title is unchanged (`Phosphor`); with no rule to read it, nothing would use it.
