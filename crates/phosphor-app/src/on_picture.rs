@@ -1,0 +1,289 @@
+//! What is drawn on the picture itself: the track line and the stats.
+//!
+//! One look for two carriers, the mini window and the float. Both sit on a
+//! black scrim in near-white type whatever the palette, because what is
+//! behind the picture may be a game (DESKTOP-PASS-DESIGN.md §3.8). Corners
+//! stay square. Nothing here takes input.
+
+use egui::{Color32, FontFamily, FontId, Painter, Rect, pos2, vec2};
+
+/// Near-white ink; the two strengths text is drawn at over a scrim.
+const INK: u8 = 0xf5;
+const ON_SCRIM: f32 = 0.92;
+const ON_SCRIM_2: f32 = 0.60;
+/// The scrim plate's alpha, of 255.
+const SCRIM: f32 = 166.0;
+/// Distance from the square's edge to a plate.
+const EDGE: f32 = 8.0;
+/// Under this width the art is left out and `All` shows three rows.
+const NARROW: f32 = 240.0;
+const ART: f32 = 24.0;
+const ART_GAP: f32 = 8.0;
+const PAD_X: f32 = 6.0;
+const PAD_Y: f32 = 4.0;
+const DATA: f32 = 11.0;
+const PITCH: f32 = 14.0;
+
+fn ink(share: f32, opacity: f32) -> Color32 {
+    let alpha = (255.0 * share * opacity.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_unmultiplied(INK, INK, INK, alpha)
+}
+
+fn scrim(opacity: f32) -> Color32 {
+    Color32::from_black_alpha((SCRIM * opacity.clamp(0.0, 1.0)).round() as u8)
+}
+
+/// The artist out of the player's subtitle. The subtitle is built for the
+/// full window's card (`artist — album  ·  via player`, or a bare
+/// `via player`); the line on the picture names the artist alone.
+pub(crate) fn artist_of(subtitle: &str) -> Option<&str> {
+    let head = subtitle.split("  ·  ").next().unwrap_or("");
+    if head.starts_with("via ") {
+        return None;
+    }
+    let artist = head.split(" — ").next().unwrap_or("").trim();
+    (!artist.is_empty()).then_some(artist)
+}
+
+/// Whether a square this wide drops the art and the long stats.
+pub(crate) fn narrow(side: f32) -> bool {
+    side < NARROW
+}
+
+/// The width the line's text may take: the square less 8 px each side,
+/// less the plate's padding, less the art when it is drawn.
+pub(crate) fn text_room(side: f32, with_art: bool) -> f32 {
+    let art = if with_art { ART + ART_GAP } else { 0.0 };
+    (side - 2.0 * EDGE - 2.0 * PAD_X - art).max(0.0)
+}
+
+pub(crate) struct TrackLine<'a> {
+    pub title: &'a str,
+    pub artist: Option<&'a str>,
+    pub art: Option<egui::TextureId>,
+    /// 0 to 1: the line's own fade times the carrier's opacity.
+    pub opacity: f32,
+}
+
+/// One quiet line at the bottom-left of `square`: art, title, artist, on a
+/// plate that hugs them. Elided with `…`, never clipped, never wrapped.
+pub(crate) fn track_line(painter: &Painter, square: Rect, line: &TrackLine<'_>) {
+    if line.opacity <= 0.0 || line.title.is_empty() {
+        return;
+    }
+    let art = line.art.filter(|_| !narrow(square.width()));
+    let mut job = egui::text::LayoutJob::default();
+    job.append(line.title, 0.0, egui::TextFormat {
+        font_id: FontId::new(13.0, FontFamily::Name("plex-medium".into())),
+        color: ink(ON_SCRIM, line.opacity),
+        ..Default::default()
+    });
+    if let Some(artist) = line.artist {
+        job.append(&format!(" — {artist}"), 0.0, egui::TextFormat {
+            font_id: FontId::proportional(13.0),
+            color: ink(ON_SCRIM_2, line.opacity),
+            ..Default::default()
+        });
+    }
+    job.wrap = egui::text::TextWrapping {
+        max_width: text_room(square.width(), art.is_some()),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = painter.layout_job(job);
+    let art_width = if art.is_some() { ART + ART_GAP } else { 0.0 };
+    let inner_height =
+        if art.is_some() { galley.size().y.max(ART) } else { galley.size().y };
+    let plate = Rect::from_min_size(
+        pos2(square.min.x + EDGE,
+             square.max.y - EDGE - inner_height - 2.0 * PAD_Y),
+        vec2(art_width + galley.size().x + 2.0 * PAD_X,
+             inner_height + 2.0 * PAD_Y));
+    painter.rect_filled(plate, 0.0, scrim(line.opacity));
+    let mut x = plate.min.x + PAD_X;
+    if let Some(art) = art {
+        let art_rect = Rect::from_min_size(
+            pos2(x, plate.center().y - ART / 2.0), vec2(ART, ART));
+        painter.image(
+            art, art_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::from_white_alpha(
+                (255.0 * line.opacity.clamp(0.0, 1.0)).round() as u8));
+        x += ART + ART_GAP;
+    }
+    painter.galley(
+        pos2(x, plate.center().y - galley.size().y / 2.0),
+        galley, Color32::PLACEHOLDER);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StatsMode {
+    Fps,
+    All,
+}
+
+/// The stats setting as a mode: off, the one number, or the plate.
+pub(crate) fn stats_mode(show_fps: bool, detail: bool) -> Option<StatsMode> {
+    match (show_fps, detail) {
+        (false, _) => None,
+        (true, false) => Some(StatsMode::Fps),
+        (true, true) => Some(StatsMode::All),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stats {
+    pub fps: f64,
+    pub cpu_ms: f32,
+    pub cpu_p99_ms: f32,
+    /// GPU time of the beam pass, where the adapter reports it.
+    pub gpu_ms: Option<f32>,
+    /// The CPU renderer's raster time, when that renderer draws.
+    pub raster_ms: Option<f32>,
+    pub segments_per_second: f64,
+    pub sample_rate: u32,
+    pub width: u32,
+    pub height: u32,
+    pub drops: u32,
+}
+
+/// The plate's rows, label then value. A narrow square keeps fps, cpu, px.
+pub(crate) fn stats_rows(stats: &Stats, narrow: bool) -> Vec<(&'static str, String)> {
+    let mut rows = vec![
+        ("fps", format!("{:.0}", stats.fps)),
+        ("cpu", format!("{:.2} ms · p99 {:.2}",
+                        stats.cpu_ms, stats.cpu_p99_ms)),
+    ];
+    if !narrow {
+        if let Some(gpu_ms) = stats.gpu_ms {
+            rows.push(("gpu", format!("{gpu_ms:.2} ms")));
+        }
+        if let Some(raster_ms) = stats.raster_ms {
+            rows.push(("ras", format!("{raster_ms:.2} ms")));
+        }
+        rows.push(("seg", format!("{:.0} k/s · {} kHz",
+                                  stats.segments_per_second / 1000.0,
+                                  stats.sample_rate / 1000)));
+    }
+    rows.push(("px", format!("{}×{} · {} drops",
+                             stats.width, stats.height, stats.drops)));
+    rows
+}
+
+/// Stats at the top of `square`: `Fps` is one value top-right, `All` is a
+/// two-column plate top-left. No accent, no frame.
+pub(crate) fn stats(painter: &Painter, square: Rect, mode: StatsMode,
+                    stats: &Stats, opacity: f32) {
+    let font = FontId::monospace(DATA);
+    match mode {
+        StatsMode::Fps => {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(&format!("{:.0}", stats.fps), 0.0, egui::TextFormat {
+                font_id: font.clone(),
+                color: ink(ON_SCRIM, opacity),
+                ..Default::default()
+            });
+            job.append(" fps", 0.0, egui::TextFormat {
+                font_id: font,
+                color: ink(ON_SCRIM_2, opacity),
+                ..Default::default()
+            });
+            let galley = painter.layout_job(job);
+            let size = galley.size() + vec2(2.0 * PAD_X, 2.0 * PAD_Y);
+            let plate = Rect::from_min_size(
+                pos2(square.max.x - EDGE - size.x, square.min.y + EDGE),
+                size);
+            painter.rect_filled(plate, 0.0, scrim(opacity));
+            painter.galley(plate.min + vec2(PAD_X, PAD_Y), galley,
+                           Color32::PLACEHOLDER);
+        }
+        StatsMode::All => {
+            let rows = stats_rows(stats, narrow(square.width()));
+            let labels: Vec<_> = rows.iter().map(|(label, _)| {
+                painter.layout_no_wrap(
+                    (*label).to_string(), font.clone(),
+                    ink(ON_SCRIM_2, opacity))
+            }).collect();
+            let values: Vec<_> = rows.iter().map(|(_, value)| {
+                painter.layout_no_wrap(
+                    value.clone(), font.clone(), ink(ON_SCRIM, opacity))
+            }).collect();
+            let label_width = labels.iter()
+                .map(|galley| galley.size().x).fold(0.0f32, f32::max);
+            let value_width = values.iter()
+                .map(|galley| galley.size().x).fold(0.0f32, f32::max);
+            let gap = 8.0;
+            let plate = Rect::from_min_size(
+                square.min + vec2(EDGE, EDGE),
+                vec2(label_width + gap + value_width + 2.0 * PAD_X,
+                     PITCH * rows.len() as f32 + 2.0 * PAD_Y));
+            painter.rect_filled(plate, 0.0, scrim(opacity));
+            let label_right = plate.min.x + PAD_X + label_width;
+            for (row, (label, value)) in
+                labels.into_iter().zip(values).enumerate()
+            {
+                let top = plate.min.y + PAD_Y + PITCH * row as f32
+                    + (PITCH - label.size().y) / 2.0;
+                painter.galley(
+                    pos2(label_right - label.size().x, top), label,
+                    Color32::PLACEHOLDER);
+                painter.galley(
+                    pos2(label_right + gap, top), value,
+                    Color32::PLACEHOLDER);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_names_the_artist_and_nothing_after() {
+        assert_eq!(artist_of("Oklou — choke enough  ·  via Spotify"),
+                   Some("Oklou"));
+        assert_eq!(artist_of("Oklou  ·  via Spotify"), Some("Oklou"));
+        assert_eq!(artist_of("Oklou"), Some("Oklou"));
+        assert_eq!(artist_of("via Spotify"), None);
+        assert_eq!(artist_of(""), None);
+    }
+
+    #[test]
+    fn the_text_never_reaches_past_the_square_less_sixteen() {
+        // plate = text + padding (+ art); plate <= side - 16
+        for (side, with_art) in [(280.0, true), (200.0, false), (520.0, true)] {
+            let art = if with_art { ART + ART_GAP } else { 0.0 };
+            let plate = text_room(side, with_art) + 2.0 * PAD_X + art;
+            assert!(plate <= side - 16.0 + 0.001, "{side}: {plate}");
+        }
+        assert_eq!(text_room(10.0, true), 0.0);
+    }
+
+    #[test]
+    fn a_small_square_drops_the_art_and_the_long_rows() {
+        assert!(narrow(200.0));
+        assert!(!narrow(240.0));
+        let stats = Stats {
+            fps: 164.6, cpu_ms: 0.42, cpu_p99_ms: 0.8, gpu_ms: Some(0.31),
+            raster_ms: None, segments_per_second: 412_300.0,
+            sample_rate: 192_000, width: 560, height: 560, drops: 0,
+        };
+        let wide: Vec<_> = stats_rows(&stats, false)
+            .into_iter().map(|(label, _)| label).collect();
+        assert_eq!(wide, ["fps", "cpu", "gpu", "seg", "px"]);
+        let small = stats_rows(&stats, true);
+        let labels: Vec<_> = small.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["fps", "cpu", "px"]);
+        assert_eq!(small[0].1, "165");
+        assert_eq!(small[2].1, "560×560 · 0 drops");
+    }
+
+    #[test]
+    fn the_stats_setting_reads_as_off_fps_or_all() {
+        assert_eq!(stats_mode(false, true), None);
+        assert_eq!(stats_mode(true, false), Some(StatsMode::Fps));
+        assert_eq!(stats_mode(true, true), Some(StatsMode::All));
+    }
+}

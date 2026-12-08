@@ -31,6 +31,7 @@ mod kit;
 mod mpris;
 mod mpris_client;
 mod notify;
+mod on_picture;
 mod overlay;
 mod player;
 mod protocol;

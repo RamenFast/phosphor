@@ -3,8 +3,8 @@
 //! machines (PLAYER-SPEC laws, kept deliberately asymmetric: manual
 //! step ALWAYS wraps and ignores repeat; auto-advance obeys repeat
 //! with repeat=="one" beating shuffle), seek with the 250 ms debounce,
-//! the ⌀ file-vacuum toggle, and the now-playing fade (0.09/33 ms in,
-//! hold until call-time+4 s, fade out).
+//! the ⌀ file-vacuum toggle, and the now-playing fade (250 ms in, hold
+//! until call-time+4 s, 600 ms out).
 //!
 //! Gapless is new in v4: the deterministic next track preloads into
 //! the engine; shuffle and repeat-one splice at EOF the old way.
@@ -133,6 +133,10 @@ impl Default for PlayerState {
     }
 }
 
+/// Seconds for the now-playing line to fade in, and to fade out.
+const OVERLAY_IN: f32 = 0.250;
+const OVERLAY_OUT: f32 = 0.600;
+
 #[derive(Default, PartialEq)]
 enum OverlayPhase {
     #[default]
@@ -154,20 +158,20 @@ impl PlayerState {
         self.overlay_last_tick = Instant::now();
     }
 
-    /// Advance the fade (called per frame; v3 ticked at 33 ms — scale
-    /// the 0.09 step to the real frame gap).
+    /// Advance the fade by the time since the last call: 250 ms in,
+    /// 600 ms out (DESKTOP-PASS-DESIGN.md §3.7).
     pub fn tick_overlay(&mut self) {
         if self.overlay_phase == OverlayPhase::Off {
             return;
         }
         let now = Instant::now();
-        let ticks = now.duration_since(self.overlay_last_tick)
-            .as_secs_f32() / 0.033;
+        let elapsed = now.duration_since(self.overlay_last_tick)
+            .as_secs_f32();
         self.overlay_last_tick = now;
         match self.overlay_phase {
             OverlayPhase::In => {
                 self.overlay_opacity =
-                    (self.overlay_opacity + 0.09 * ticks).min(1.0);
+                    (self.overlay_opacity + elapsed / OVERLAY_IN).min(1.0);
                 if self.overlay_opacity >= 1.0 {
                     self.overlay_phase = OverlayPhase::Hold;
                 }
@@ -178,7 +182,7 @@ impl PlayerState {
                 }
             }
             OverlayPhase::Out => {
-                self.overlay_opacity -= 0.09 * ticks;
+                self.overlay_opacity -= elapsed / OVERLAY_OUT;
                 if self.overlay_opacity <= 0.0 {
                     self.overlay_opacity = 0.0;
                     self.overlay_phase = OverlayPhase::Off;

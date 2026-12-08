@@ -98,6 +98,17 @@ fn float_cadence(max_fps: i64, own_hz: Option<f64>, monitor_hz: f64) -> f64 {
     }
 }
 
+/// The float's own egui: a context, and a renderer for the overlay's
+/// format. It draws the track line and the stats over the beam.
+struct FloatUi {
+    ctx: egui::Context,
+    renderer: egui_wgpu::Renderer,
+    format: wgpu::TextureFormat,
+    /// the track art: the main window's texture id, and the id the same
+    /// GPU texture is registered under in this renderer
+    art: Option<(egui::TextureId, egui::TextureId)>,
+}
+
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -496,6 +507,8 @@ pub struct Shell {
     float_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     /// When the float last ticked: the floor under every early deadline.
     float_last_tick: Option<Instant>,
+    /// the float's own egui, made when it first has text to show
+    float_ui: Option<FloatUi>,
     /// A control or MPRIS wake that no RedrawRequested has answered yet.
     /// A main window under a fullscreen game gets no frame callback, so
     /// winit holds the redraw and the request would wait for the game to
@@ -753,6 +766,7 @@ impl Shell {
             float: None,
             float_wake: None,
             float_last_tick: None,
+            float_ui: None,
             covered_wake: None,
             scope_rect: egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
@@ -2972,7 +2986,9 @@ impl Shell {
                    advancing: bool) {
         let Some(mut float) = self.float.take() else { return };
         let float_scale = float.scale() as f32;
-        if (advancing || float.dirty)
+        // a track line fading in or out needs frames in silence too
+        let line = self.player.overlay_visible();
+        if (advancing || float.dirty || line.is_some())
             && let Some((frame, width, height)) =
                 float.acquire(&graphics.device)
         {
@@ -3018,10 +3034,143 @@ impl Shell {
                 gpu.float_look = 0.0;
                 gpu.scope_alpha = window_alpha;
             }
+            let mode = crate::on_picture::stats_mode(
+                self.settings.show_fps, self.settings.show_fps_detail);
+            if line.is_some() || mode.is_some() {
+                self.float_text(
+                    graphics, &mut encoder, &view, (width, height),
+                    float_scale, float.format(), line.as_ref(), mode);
+            }
             graphics.queue.submit([encoder.finish()]);
             frame.present();
         }
         self.float = Some(float);
+    }
+
+    /// The track line and the stats, drawn over the float's beam by the
+    /// float's own egui. Called only while one of them is showing, so a
+    /// bare float pays nothing for it.
+    #[allow(clippy::too_many_arguments)]
+    fn float_text(&mut self, graphics: &mut Graphics,
+                  encoder: &mut wgpu::CommandEncoder,
+                  view: &wgpu::TextureView, size: (u32, u32), scale: f32,
+                  format: wgpu::TextureFormat,
+                  line: Option<&(String, Option<String>, f32)>,
+                  mode: Option<crate::on_picture::StatsMode>) {
+        let opacity = self.settings.float_opacity.clamp(0.1, 1.0);
+        let stats = crate::on_picture::Stats {
+            fps: self.last_fps,
+            cpu_ms: self.last_work_ms,
+            cpu_p99_ms: self.work_p99_ms(),
+            gpu_ms: graphics.scope_gpu.as_ref()
+                .and_then(|gpu| gpu.gpu_frame_ms()),
+            raster_ms: None,
+            segments_per_second: self.segments_per_second,
+            sample_rate: self.settings.scope_sample_rate,
+            width: size.0,
+            height: size.1,
+            drops: self.dropped_frames,
+        };
+        let wanted_art = self.overlay_art.as_ref().map(|art| art.id());
+        let time = self.started.elapsed().as_secs_f64();
+        if self.float_ui.as_ref().is_some_and(|ui| ui.format != format) {
+            self.float_ui = None;
+        }
+        let ui = self.float_ui.get_or_insert_with(|| {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(phosphor_fonts());
+            FloatUi {
+                ctx,
+                renderer: egui_wgpu::Renderer::new(
+                    &graphics.device, format,
+                    egui_wgpu::RendererOptions::default()),
+                format,
+                art: None,
+            }
+        });
+        // The art is the main window's texture, registered here under a
+        // second id: no second upload. The main renderer uploads it one
+        // frame after the track changes, so a miss is tried again.
+        if ui.art.map(|(main, _)| main) != wanted_art {
+            if let Some((_, old)) = ui.art.take() {
+                ui.renderer.free_texture(&old);
+            }
+            if let Some(main) = wanted_art
+                && let Some(texture) = graphics.egui_renderer.texture(&main)
+                    .and_then(|entry| entry.texture.as_ref())
+            {
+                let art_view = texture.create_view(&Default::default());
+                let id = ui.renderer.register_native_texture(
+                    &graphics.device, &art_view, wgpu::FilterMode::Linear);
+                ui.art = Some((main, id));
+            }
+        }
+        let square = egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(size.0 as f32 / scale, size.1 as f32 / scale));
+        let mut raw = egui::RawInput {
+            screen_rect: Some(square),
+            time: Some(time),
+            ..Default::default()
+        };
+        if let Some(viewport) =
+            raw.viewports.get_mut(&egui::ViewportId::ROOT)
+        {
+            viewport.native_pixels_per_point = Some(scale);
+        }
+        let art = ui.art.map(|(_, id)| id);
+        let output = ui.ctx.run(raw, |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            if let Some((title, subtitle, fade)) = line {
+                crate::on_picture::track_line(
+                    &painter, square,
+                    &crate::on_picture::TrackLine {
+                        title,
+                        artist: subtitle.as_deref()
+                            .and_then(crate::on_picture::artist_of),
+                        art,
+                        opacity: fade * opacity,
+                    });
+            }
+            if let Some(mode) = mode {
+                crate::on_picture::stats(
+                    &painter, square, mode, &stats, opacity);
+            }
+        });
+        let clipped = ui.ctx.tessellate(
+            output.shapes, output.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [size.0, size.1],
+            pixels_per_point: output.pixels_per_point,
+        };
+        for (id, delta) in &output.textures_delta.set {
+            ui.renderer.update_texture(
+                &graphics.device, &graphics.queue, *id, delta);
+        }
+        ui.renderer.update_buffers(
+            &graphics.device, &graphics.queue, encoder, &clipped, &screen);
+        {
+            let pass = encoder.begin_render_pass(
+                &wgpu::RenderPassDescriptor {
+                    label: Some("float text"),
+                    color_attachments: &[Some(
+                        wgpu::RenderPassColorAttachment {
+                            view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                    ..Default::default()
+                });
+            let mut pass = pass.forget_lifetime();
+            ui.renderer.render(&mut pass, &clipped, &screen);
+        }
+        for id in &output.textures_delta.free {
+            ui.renderer.free_texture(id);
+        }
     }
 
     /// One tick driven by the deadline itself. A main window covered by a
@@ -3779,7 +3928,24 @@ impl Shell {
                 // now-playing overlay: top-left, 12 px margins (v3 §9)
                 // — with the album art left of the title (the last
                 // missing polish), fading on the same curve
-                if let Some((title, subtitle, opacity)) =
+                if self.is_mini
+                    && let Some((title, subtitle, opacity)) =
+                        self.player.overlay_visible()
+                {
+                    // the mini wears the picture's own line (bottom-left,
+                    // on a scrim), the same one the float draws
+                    crate::on_picture::track_line(
+                        ui.painter(), scope_rect_out,
+                        &crate::on_picture::TrackLine {
+                            title: &title,
+                            artist: subtitle.as_deref()
+                                .and_then(crate::on_picture::artist_of),
+                            art: self.overlay_art.as_ref()
+                                .map(|art| art.id()),
+                            opacity,
+                        });
+                    ui.ctx().request_repaint();
+                } else if let Some((title, subtitle, opacity)) =
                     self.player.overlay_visible()
                 {
                     let alpha = (opacity * 255.0) as u8;
@@ -3892,75 +4058,25 @@ impl Shell {
                         }
                     }
                 }
-                // fps overlay: top-right of the scope, mono, all modes
-                // (mini + fullscreen included — Ben's requested home)
-                if self.settings.show_fps {
-                    // fps plate: smaller type, ACCENT digits on a
-                    // surface plate (ink-on-plate was invisible over a
-                    // hot beam — Ben's "same color, no delineation"),
-                    // and F cycles fps → nerd HUD → off
-                    let mut lines =
-                        vec![format!("{:.0} fps", self.last_fps)];
-                    if self.settings.show_fps_detail {
-                        lines.push(format!(
-                            "cpu {:>5.2} ms · p99 {:>5.2}",
-                            self.last_work_ms, self.work_p99_ms()));
-                        let gpu_ms = graphics_scope_gpu_ms;
-                        if let Some(gpu_ms) = gpu_ms {
-                            lines.push(format!(
-                                "gpu {gpu_ms:>5.2} ms · beam"));
-                        }
-                        if let Some(raster_ms) = cpu_raster_ms {
-                            lines.push(format!(
-                                "raster {raster_ms:>5.2} ms · worker"));
-                        }
-                        lines.push(format!(
-                            "{:.0}k seg/s · {} kHz · {}",
-                            self.segments_per_second / 1000.0,
-                            self.settings.scope_sample_rate / 1000,
-                            if cpu_texture_id.is_some() { "cpu" }
-                            else { "gpu" }));
-                        lines.push(format!(
-                            "{}×{} @{:.2} · {} drops",
-                            trace_w, trace_h, pixels_per_point,
-                            self.dropped_frames));
-                    }
-                    let font = egui::FontId::monospace(11.0);
-                    let anchor = egui::pos2(
-                        scope_rect_out.max.x - 10.0,
-                        scope_rect_out.min.y + 8.0);
-                    let painter = ui.painter();
-                    let galleys: Vec<_> = lines.iter().map(|line| {
-                        painter.layout_no_wrap(
-                            line.clone(), font.clone(),
-                            self.active_palette.accent)
-                    }).collect();
-                    let width = galleys.iter()
-                        .map(|g| g.size().x)
-                        .fold(0.0f32, f32::max);
-                    let line_height = galleys.first()
-                        .map(|g| g.size().y).unwrap_or(12.0);
-                    let height =
-                        line_height * galleys.len() as f32
-                        + 2.0 * (galleys.len().saturating_sub(1)) as f32;
-                    let box_rect = egui::Rect::from_min_size(
-                        egui::pos2(anchor.x - width - 6.0,
-                                   anchor.y - 2.0),
-                        egui::vec2(width + 12.0, height + 4.0));
-                    painter.rect_filled(box_rect, 0.0,
-                        self.active_palette.surface.gamma_multiply(0.82));
-                    painter.rect_stroke(box_rect, 0.0,
-                        egui::Stroke::new(1.0, self.active_palette.line),
-                        egui::StrokeKind::Inside);
-                    let mut y = anchor.y;
-                    for line in &lines {
-                        painter.text(
-                            egui::pos2(anchor.x, y),
-                            egui::Align2::RIGHT_TOP, line.clone(),
-                            font.clone(),
-                            self.active_palette.accent);
-                        y += line_height + 2.0;
-                    }
+                // stats: on the picture's scrim at the top of the scope,
+                // every mode (F cycles fps → all → off)
+                if let Some(mode) = crate::on_picture::stats_mode(
+                    self.settings.show_fps, self.settings.show_fps_detail)
+                {
+                    let stats = crate::on_picture::Stats {
+                        fps: self.last_fps,
+                        cpu_ms: self.last_work_ms,
+                        cpu_p99_ms: self.work_p99_ms(),
+                        gpu_ms: graphics_scope_gpu_ms,
+                        raster_ms: cpu_raster_ms,
+                        segments_per_second: self.segments_per_second,
+                        sample_rate: self.settings.scope_sample_rate,
+                        width: trace_w,
+                        height: trace_h,
+                        drops: self.dropped_frames,
+                    };
+                    crate::on_picture::stats(
+                        ui.painter(), scope_rect_out, mode, &stats, 1.0);
                 }
                 // transient toast: bottom-center, sharp hairline frame,
                 // fades over ~2.5 s (snapshot saved, vacuum notes…)
