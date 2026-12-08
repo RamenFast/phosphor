@@ -824,9 +824,9 @@ pub(crate) struct SourceView {
     pub mixing: bool,
 }
 
-/// The open source list's least width: a device's name reads whole in
-/// it, however narrow the chip that opens it.
-const SOURCE_LIST_WIDTH: f32 = 280.0;
+/// The open source list's greatest width (F5 of the 4.9 look); in a
+/// window narrower than it and 16 more, the window less 16.
+const SOURCE_LIST_MAX: f32 = 440.0;
 
 /// The open source list (item 34, design 3.6): the targets under their
 /// kind's head, then the mix and the re-scan rows. Each row is a list
@@ -838,26 +838,33 @@ const SOURCE_LIST_WIDTH: f32 = 280.0;
 pub(crate) fn source_list(ui: &mut Ui, palette: &Palette, targets: &[(String, String)],
                           scoping: Option<&str>, mixing: bool,
                           events: &mut Vec<StripEvent>) {
-    use crate::drawer::list_row;
-    ui.set_min_width(SOURCE_LIST_WIDTH);
+    use crate::drawer::{list_row, list_row_width, name_row};
+    let mix = format!("{}  Mix several apps…", icon::STACK);
+    let rescan = format!("{}  Re-scan devices and apps", icon::ARROW_CLOCKWISE);
+    // as wide as its longest row needs (F5 of the 4.9 look: at a fixed
+    // 280 three names of five lost their endings), within the window
+    let margin = ui.style().spacing.menu_margin.sum().x;
+    let cap = SOURCE_LIST_MAX.min(ui.ctx().content_rect().width() - 16.0) - margin;
+    let need = targets.iter().map(|(id, label)| list_row_width(ui, row_name(id, label)))
+        .chain([list_row_width(ui, &mix), list_row_width(ui, &rescan)])
+        .fold(0.0, f32::max);
+    // never narrower than the chip or combo that opens it
+    let width = need.min(cap).max(ui.available_width().min(cap));
+    ui.set_min_width(width);
+    ui.set_max_width(width);
     ui.spacing_mut().item_spacing.y = 0.0;
     // grouped: OUT (whole outputs) · APP (one program) · IN
     // (microphones) — a flat list made the three kinds blur
     let mut last_kind = "";
     for (id, label) in targets {
-        let (kind, prefix) = if id.starts_with("app:") {
-            ("Applications", "APP · ")
-        } else if id.ends_with(".monitor") {
-            ("Outputs", "OUT · ")
-        } else {
-            ("Microphones", "IN · ")
-        };
+        let kind = source_kind(id).0;
         if kind != last_kind {
             list_head(ui, palette, kind, !last_kind.is_empty());
             last_kind = kind;
         }
-        let name = label.strip_prefix(prefix).unwrap_or(label);
-        if list_row(ui, palette, name, scoping == Some(id.as_str())).clicked() {
+        if name_row(ui, palette, row_name(id, label), scoping == Some(id.as_str()))
+            .clicked()
+        {
             events.push(StripEvent::Target(id.clone()));
         }
     }
@@ -865,17 +872,30 @@ pub(crate) fn source_list(ui: &mut Ui, palette: &Palette, targets: &[(String, St
     let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(rule.x_range(), rule.center().y, Stroke::new(1.0, palette.line));
     ui.add_space(ITEM_GAP);
-    if list_row(ui, palette, &format!("{}  Mix several apps…", icon::STACK), mixing)
-        .clicked()
-    {
+    if list_row(ui, palette, &mix, mixing).clicked() {
         events.push(StripEvent::Mix);
     }
     // the refresh button that sat beside the old source combo
-    if list_row(ui, palette, &format!("{}  Re-scan devices and apps",
-                                      icon::ARROW_CLOCKWISE), false).clicked()
-    {
+    if list_row(ui, palette, &rescan, false).clicked() {
         events.push(StripEvent::Rescan);
     }
+}
+
+/// A target's kind, as its head says it, and the prefix its label
+/// wears for that kind.
+fn source_kind(id: &str) -> (&'static str, &'static str) {
+    if id.starts_with("app:") {
+        ("Applications", "APP · ")
+    } else if id.ends_with(".monitor") {
+        ("Outputs", "OUT · ")
+    } else {
+        ("Microphones", "IN · ")
+    }
+}
+
+/// A target's name under its head: its label less the kind's prefix.
+fn row_name<'a>(id: &str, label: &'a str) -> &'a str {
+    label.strip_prefix(source_kind(id).1).unwrap_or(label)
 }
 
 /// A head in a list (label style, 11 px), its text where the rows'
@@ -1983,5 +2003,126 @@ mod tests {
         assert!(painted_text(&shown.output).iter()
                     .any(|t| spaceless(&t.text).contains("OUT·Built-in")),
                 "the closed chip reads `OUT · name`");
+    }
+
+    /// The source list opened from a 120 wide chip in a window `width`
+    /// wide, the pointer at `hover` (if any) for a second: (painted
+    /// output, the list's rows).
+    fn open_source_list(width: f32, targets: &[(String, String)],
+                        hover: Option<egui::Pos2>)
+                        -> (egui::FullOutput, Vec<egui::WidgetRect>) {
+        let ctx = context();
+        let palette = crate::theme::palette("blossom-dark");
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0));
+        let chip = std::cell::Cell::new(Rect::NOTHING);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { events, time: Some(time), ..input(width, 700.0) };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut events = Vec::new();
+                    chip.set(combo_chip(ui, &palette, "target", 120.0,
+                                      LayoutJob::simple_singleline("File".into(),
+                                          FontId::proportional(14.0), palette.ink),
+                                      "", |ui| source_list(ui, &palette, targets, None,
+                                                           false, &mut events)).rect);
+                });
+            })
+        };
+        for _ in 0..2 {
+            frame(vec![]);
+        }
+        let at = chip.get().center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at, button: egui::PointerButton::Primary, pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![press(true)]);
+        frame(vec![press(false)]);
+        frame(vec![egui::Event::PointerMoved(pos2(width - 1.0, 699.0))]);
+        let mut output = frame(vec![]);
+        if let Some(hover) = hover {
+            output = frame(vec![egui::Event::PointerMoved(hover)]);
+            for _ in 0..12 {
+                output = frame(vec![]);
+            }
+        }
+        let rows = controls_in(&ctx, window).into_iter()
+            .filter(|w| w.rect.height() == 28.0 && w.rect.top() > chip.get().bottom())
+            .collect();
+        (output, rows)
+    }
+
+    /// F5 of the 4.9 look: the open source list is as wide as its
+    /// longest name needs, up to the least of 440 and the window less
+    /// 16; a name that still does not fit loses its middle, not its
+    /// ending, and shows whole on hover. (At a fixed 280, three of five
+    /// names lost their endings and two rows read the same.)
+    #[test]
+    fn the_source_list_is_as_wide_as_its_names() {
+        let names = ["Starship/Matisse HD Audio Controller Analog Stereo",
+                     "Q2U handheld mic with XLR Analog Stereo",
+                     "HD Webcam C615 Mono", "Phosphor — phosphor-playback",
+                     "Starship/Matisse HD Audio Controller Digital Stereo (IEC958)"];
+        let targets: Vec<(String, String)> = vec![
+            ("app:phosphor".into(), format!("APP · {}", names[3])),
+            ("alsa_output.starship.analog-stereo.monitor".into(),
+             format!("OUT · {}", names[0])),
+            ("alsa_output.starship.iec958.monitor".into(), format!("OUT · {}", names[4])),
+            ("alsa_input.starship.analog-stereo".into(), format!("IN · {}", names[0])),
+            ("alsa_input.q2u".into(), format!("IN · {}", names[1])),
+            ("alsa_input.c615".into(), format!("IN · {}", names[2])),
+        ];
+        let margin = egui::Style::default().spacing.menu_margin.sum().x;
+        for width in [1100.0, 520.0, 320.0] {
+            let (output, rows) = open_source_list(width, &targets, None);
+            let texts = painted_text(&output);
+            assert_eq!(rows.len(), 8, "six targets, mix, re-scan at {width}: {rows:?}");
+            let list = rows[0].rect;
+            assert!(rows.iter().all(|r| r.rect.x_range() == list.x_range()));
+            let cap = 440.0_f32.min(width - 16.0);
+            assert!(list.width() + margin <= cap + 0.5,
+                    "the list is {} + {margin} wide at {width}, over {cap}", list.width());
+            assert!(list.left() >= 0.0 && list.right() <= width,
+                    "the list inside the window at {width}: {list:?}");
+            let shown: Vec<&Painted> = texts.iter()
+                .filter(|t| rows.iter().any(|r| r.rect.contains(t.rect.center())))
+                .collect();
+            for name in names {
+                let row = shown.iter().find(|t| {
+                    let (head, tail) = t.text.split_once('…').unwrap_or((&t.text, ""));
+                    name.starts_with(head) && name.ends_with(tail)
+                }).unwrap_or_else(|| panic!("`{name}` has a row at {width}: {shown:?}"));
+                assert!(!row.elided, "`{}`: no ending cut at {width}", row.text);
+                if width == 1100.0 {
+                    assert_eq!(row.text, name, "whole at 1100");
+                } else if row.text != name {
+                    let tail = row.text.split_once('…').unwrap().1;
+                    assert!(tail.len() >= 6 && name.ends_with(tail),
+                            "`{}` keeps the ending of `{name}`", row.text);
+                }
+            }
+            if width == 1100.0 {
+                let need = shown.iter().map(|t| t.rect.width() + 20.0).fold(0.0, f32::max);
+                assert!((list.width() - need).abs() <= 2.0,
+                        "as wide as the longest name needs: {} vs {need}", list.width());
+            }
+            let outputs: Vec<&str> = shown.iter().map(|t| t.text.as_str())
+                .filter(|t| t.starts_with("Starship")).collect();
+            assert_eq!(outputs.len(), 3, "{outputs:?}");
+            assert_ne!(outputs[0], outputs[1], "the two outputs read apart at {width}");
+        }
+        // at 320 an elided name shows whole on hover
+        let (output, _) = open_source_list(320.0, &targets, None);
+        let cut = painted_text(&output).into_iter()
+            .find(|t| t.text.contains('…') && t.text.starts_with("Starship"))
+            .expect("a name elided at 320");
+        let (hovered, _) = open_source_list(320.0, &targets, Some(cut.rect.center()));
+        assert!(painted_text(&hovered).iter().any(|t| names.contains(&t.text.as_str())
+                                                  && t.text.starts_with("Starship")
+                                                  && t.text.ends_with(cut.text.split_once('…').unwrap().1)),
+                "the whole name shows on hover");
     }
 }

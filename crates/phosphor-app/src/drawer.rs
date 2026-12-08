@@ -579,8 +579,67 @@ pub(crate) fn list_row(ui: &mut Ui, palette: &Palette, label: &str,
                        current: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), CONTROL), Sense::click());
+    row_info(&response, label, current);
+    paint_list_row(ui, palette, label, current, rect, &response);
+    response
+}
+
+fn row_info(response: &Response, label: &str, current: bool) {
     response.widget_info(|| egui::WidgetInfo::selected(
         egui::WidgetType::SelectableLabel, true, current, label));
+}
+
+/// A list row for a name whose ending tells it apart (F5 of the 4.9
+/// look: two devices of one card differ only at the end): what does
+/// not fit is elided in the middle, and the whole name shows on hover.
+pub(crate) fn name_row(ui: &mut Ui, palette: &Palette, name: &str,
+                       current: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), CONTROL), Sense::click());
+    row_info(&response, name, current);
+    let shown = elide_middle(ui.painter(), name, body_font(), rect.width() - 20.0);
+    paint_list_row(ui, palette, &shown, current, rect, &response);
+    if shown != name {
+        response.on_hover_text(name)
+    } else {
+        response
+    }
+}
+
+/// The width a list row needs to show `label` whole.
+pub(crate) fn list_row_width(ui: &Ui, label: &str) -> f32 {
+    ui.painter().layout_no_wrap(label.to_owned(), body_font(), Color32::WHITE)
+        .size().x + 20.0
+}
+
+/// `text` whole if it fits `room`, else its head, `…`, and its tail,
+/// the tail the longer half, as many characters as fit.
+pub(crate) fn elide_middle(painter: &egui::Painter, text: &str, font: FontId,
+                           room: f32) -> String {
+    let width = |s: String| painter.layout_no_wrap(s, font.clone(), Color32::WHITE).size().x;
+    if width(text.to_owned()) <= room {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |kept: usize| {
+        let head = kept / 2;
+        let tail = kept - head;
+        let mut s: String = chars[..head].iter().collect();
+        s.push('…');
+        s.extend(&chars[chars.len() - tail..]);
+        s
+    };
+    // the most characters kept that still fit (none fits: just `…`)
+    let (mut fits, mut over) = (0, chars.len());
+    while over - fits > 1 {
+        let mid = (fits + over) / 2;
+        if width(cut(mid)) <= room { fits = mid } else { over = mid }
+    }
+    cut(fits)
+}
+
+fn paint_list_row(ui: &Ui, palette: &Palette, label: &str, current: bool,
+                  rect: Rect, response: &Response) {
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if response.hovered() {
@@ -596,7 +655,6 @@ pub(crate) fn list_row(ui: &mut Ui, palette: &Palette, label: &str,
         painter.galley(pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
                        galley, palette.ink);
     }
-    response
 }
 
 /// What the playlist drawer shows.
