@@ -215,6 +215,8 @@ impl GpuRenderer {
         }
     }
 
+    // One draw call's worth of facts. A params struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub fn present_retained(
         &self,
         presenter: &RetainedPresenter,
@@ -340,8 +342,7 @@ fn retained_shader() -> String {
     let source = include_str!("shaders.wgsl").replace(
             "@fragment\nfn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {\n    // local scope pixels: identical to position.xy offscreen (origin 0)\n    let local = position.xy - composite.origin;",
             "fn retained_color(local: vec2f) -> vec4f {");
-    let source = source + include_str!("retained_frame.wgsl");
-    source
+    source + include_str!("retained_frame.wgsl")
 }
 
 #[cfg(test)]
