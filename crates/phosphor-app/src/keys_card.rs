@@ -1,8 +1,9 @@
 //! The keys card (design 3.11, item 32): `?`, `H` or F1 shows every
 //! single key on one card, centred over a 40 % black wash on the scope.
 //! The same key, Esc or a click on the wash closes it; its foot opens
-//! the manual. The manual's own keys table reads from `KEYS` too, so
-//! the two never disagree.
+//! the manual. The manual's own keys table reads from `groups` too, so
+//! the two never disagree. On a desk whose compositor binds chords to
+//! Phosphor (Greenhouse on Sway), those chords get a group of their own.
 
 use egui::text::LayoutJob;
 use egui::{pos2, vec2, Color32, FontId, Id, Rect, Sense, Stroke, Ui};
@@ -16,14 +17,16 @@ pub(crate) const CARD_WIDTH: f32 = 520.0;
 const MARGIN: f32 = 12.0;
 /// The card's padding inside its line.
 const PAD: f32 = 16.0;
-/// The key column; the action column takes the rest.
-const KEY_COLUMN: f32 = 96.0;
+/// The key column; the action column takes the rest. Wide enough for
+/// `Super+Ctrl+P` on one line.
+pub(crate) const KEY_COLUMN: f32 = 112.0;
 /// A head's row, its hairline at the bottom (the section head's look).
-const HEAD: f32 = 28.0;
+const HEAD: f32 = 24.0;
 /// The space over every head but the first.
 const HEAD_GAP: f32 = 8.0;
-/// A key's row, unless its action wraps.
-const ROW: f32 = 22.0;
+/// A key's row, unless its action wraps. At 20 (and heads at 24) every
+/// group, the desk's included, shows in a 700 px window without a scroll.
+const ROW: f32 = 20.0;
 /// The foot's row under its hairline.
 const FOOT: f32 = 28.0;
 /// The wash over the scope: black at 40 %.
@@ -31,7 +34,7 @@ pub(crate) const WASH: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 102);
 
 /// Every single key under its head (design 3.11): the key as the
 /// keyboard reads it, then what it does.
-pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
+pub(crate) const KEYS: [Group; 5] = [
     ("Play", &[
         ("Space", "play / pause · capture on or off"),
         ("O", "open an audio file"),
@@ -40,8 +43,9 @@ pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ]),
     ("View", &[
         ("G", "graticule"),
-        ("F", "fps → nerd HUD → off"),
+        ("F", "stats, top middle: fps → all → off"),
         ("← → ↑ ↓", "orbit a 3D view"),
+        ("right-click", "the menu: mode, beam, auto gain, the rest"),
     ]),
     ("Capture", &[
         ("S", "snapshot"),
@@ -49,13 +53,44 @@ pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ]),
     ("Window", &[
         ("M", "mini"),
-        ("P", "float above other windows"),
         ("F11", "fullscreen"),
         ("? · H · F1", "this card"),
         ("Esc", "close or leave what is open · else quit"),
         ("Q", "quit"),
     ]),
+    ("Float", &[
+        ("P", "the scope over everything, a game too · back"),
+        ("drag · wheel", "while placing it: move · size · Esc or Enter sets"),
+    ]),
 ];
+
+/// A head and its keys.
+pub(crate) type Group = (&'static str, &'static [(&'static str, &'static str)]);
+
+/// The chords a Greenhouse desk binds to Phosphor in Sway (SetupScripts
+/// `dotfiles/sway/config`, D-127): the compositor's keys, not this
+/// window's, so they work from a game too. Shown only on such a desk.
+pub(crate) const DESK_KEYS: Group = ("Desk", &[
+    ("Super+O", "show or hide Phosphor"),
+    ("Super+Ctrl+P", "the float, from anywhere · again takes it away"),
+    ("Super+Ctrl+O", "place the float by hand"),
+]);
+
+/// Whether this is such a desk: Sway is the compositor and the helper its
+/// chords run (`phosphor-toggle`) is on the PATH. Asked once.
+pub(crate) fn on_a_bound_desk() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        std::env::var_os("SWAYSOCK").is_some()
+            && std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path)
+                .any(|dir| dir.join("phosphor-toggle").is_file()))
+    })
+}
+
+/// Every group the card and the manual show: `KEYS`, then the desk's.
+pub(crate) fn groups(desk: bool) -> impl Iterator<Item = Group> {
+    KEYS.into_iter().chain(desk.then_some(DESK_KEYS))
+}
 
 /// The foot's words: where the rest is.
 pub(crate) const FOOT_TEXT: &str = "Open the manual ›";
@@ -82,7 +117,7 @@ pub(crate) fn card_width(window: Rect) -> f32 {
 }
 
 /// The keys card over the whole window: the wash, then the card.
-pub(crate) fn keys_card(ctx: &egui::Context, palette: &Palette) -> CardOut {
+pub(crate) fn keys_card(ctx: &egui::Context, palette: &Palette, desk: bool) -> CardOut {
     let window = ctx.content_rect();
     egui::Area::new(Id::new("keys-card"))
         .order(egui::Order::Foreground)
@@ -91,10 +126,10 @@ pub(crate) fn keys_card(ctx: &egui::Context, palette: &Palette) -> CardOut {
         .default_size(window.size())
         .constrain(false)
         .fade_in(false)
-        .show(ctx, |ui| card(ui, palette, window)).inner
+        .show(ctx, |ui| card(ui, palette, window, desk)).inner
 }
 
-fn card(ui: &mut Ui, palette: &Palette, window: Rect) -> CardOut {
+fn card(ui: &mut Ui, palette: &Palette, window: Rect, desk: bool) -> CardOut {
     let mut out = CardOut::default();
     ui.set_clip_rect(window);
     let wash = ui.allocate_rect(window, Sense::click());
@@ -103,13 +138,13 @@ fn card(ui: &mut Ui, palette: &Palette, window: Rect) -> CardOut {
     let action_width = width - 2.0 * PAD - KEY_COLUMN;
     // lay the rows out first: the card's height is theirs
     let painter = ui.painter().clone();
-    let groups: Vec<_> = KEYS.iter().map(|(head, keys)| {
+    let groups: Vec<_> = groups(desk).map(|(head, keys)| {
         let rows: Vec<_> = keys.iter().map(|(key, what)| {
             let key = painter.layout_job(wrapped(key, data_font(), palette.ink_2,
                                                   KEY_COLUMN - 8.0));
             let what = painter.layout_job(wrapped(what, body_font(), palette.ink,
                                                    action_width));
-            let height = ROW.max(what.size().y + 4.0);
+            let height = ROW.max(what.size().y + 2.0);
             (key, what, height)
         }).collect();
         (painter.layout_job(label_job(head, palette.ink_2)), rows)
@@ -190,13 +225,45 @@ mod tests {
     use crate::drawer::tests::{context, input, painted_text};
 
     fn frame(ctx: &egui::Context, raw: egui::RawInput) -> (egui::FullOutput, CardOut) {
+        frame_on(ctx, raw, false)
+    }
+
+    fn frame_on(ctx: &egui::Context, raw: egui::RawInput, desk: bool)
+                -> (egui::FullOutput, CardOut) {
         let palette = crate::theme::palette("blossom-dark");
         let mut out = CardOut::default();
         let output = ctx.run(raw, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |_| ());
-            out = keys_card(ctx, &palette);
+            out = keys_card(ctx, &palette, desk);
         });
         (output, out)
+    }
+
+    /// The desk's chords: their own group, last, only on such a desk; each
+    /// chord on one line in the key column.
+    #[test]
+    fn a_bound_desk_gets_its_chords_and_no_other_desk_does() {
+        for width in [1100.0, 520.0, 316.0] {
+            let ctx = context();
+            frame_on(&ctx, input(width, 900.0), true);
+            let (output, _) = frame_on(&ctx, input(width, 900.0), true);
+            let texts = painted_text(&output);
+            let at = |needle: &str| texts.iter().find(|t| t.text == needle)
+                .unwrap_or_else(|| panic!("`{needle}` is painted at {width}")).rect;
+            assert!(at("DESK").top() > at("FLOAT").top());
+            let key_x = at("Space").left();
+            for (key, _) in DESK_KEYS.1 {
+                assert_eq!(at(key).left(), key_x, "`{key}` in the key column");
+                assert!(at(key).height() < ROW, "`{key}` on one line at {width}");
+            }
+            let ctx = context();
+            frame(&ctx, input(width, 900.0));
+            let (plain, _) = frame(&ctx, input(width, 900.0));
+            assert!(!painted_text(&plain).iter().any(|t| t.text.contains("Super")),
+                    "no chords where nothing binds them, at {width}");
+        }
+        assert_eq!(groups(false).count(), 5);
+        assert_eq!(groups(true).last().map(|(head, _)| head), Some("Desk"));
     }
 
     /// The card's painted body: the surface rect with its 1 px line.
@@ -210,7 +277,7 @@ mod tests {
 
     /// Item 32 (design 3.11): the card is centred, 520 wide or the
     /// window less 12 a side, over a 40 % black wash on the whole
-    /// window painted under it; its four heads come in order, every
+    /// window painted under it; its five heads come in order, every
     /// key and action is painted whole inside the card, keys in one
     /// column and actions in another, and the foot names the manual.
     #[test]
@@ -218,9 +285,11 @@ mod tests {
         let palette = crate::theme::palette("blossom-dark");
         for width in [1100.0, 800.0, 520.0, 316.0] {
             let ctx = context();
-            frame(&ctx, input(width, 700.0));
-            let (output, _) = frame(&ctx, input(width, 700.0));
-            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0));
+            // tall enough that no row scrolls (the short window has its
+            // own test): at 316 the actions wrap and the card is long
+            frame(&ctx, input(width, 1000.0));
+            let (output, _) = frame(&ctx, input(width, 1000.0));
+            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 1000.0));
             let card = card_rect(&output, &palette);
             assert_eq!(card.width(), CARD_WIDTH.min(width - 24.0), "at {width}");
             assert!((card.center() - window.center()).length() < 0.01,
@@ -247,7 +316,8 @@ mod tests {
             let at = |needle: &str| texts.iter()
                 .find(|t| t.text.replace(' ', "") == needle.replace(' ', ""))
                 .unwrap_or_else(|| panic!("`{needle}` is painted at {width}")).rect;
-            let heads: Vec<f32> = ["PLAY", "VIEW", "CAPTURE", "WINDOW"].iter()
+            let heads: Vec<f32> = ["PLAY", "VIEW", "CAPTURE", "WINDOW",
+                                   "FLOAT"].iter()
                 .map(|head| at(head).top()).collect();
             assert!(heads.windows(2).all(|pair| pair[0] < pair[1]), "{heads:?}");
             let key_x = at("Space").left();

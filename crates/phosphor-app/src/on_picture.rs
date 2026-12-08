@@ -291,10 +291,25 @@ pub(crate) fn stats_rows(stats: &Stats, narrow: bool) -> Vec<(&'static str, Stri
     rows
 }
 
-/// Stats at the top of `square`: `Fps` is one value top-right, `All` is a
-/// two-column plate top-left. No accent, no frame.
+/// Where a stats plate of `size` sits: the top middle of `square`, the
+/// one number and the whole plate alike (Ben, 2026-12-08: "they should be
+/// in the same corner not swap corners upon toggle, let's go with top
+/// middle"). Where that would lie on `avoid` (the deck card's corner), it
+/// steps down under it.
+pub(crate) fn stats_plate(square: Rect, size: egui::Vec2, avoid: Option<Rect>) -> Rect {
+    let plate = Rect::from_min_size(
+        pos2(square.center().x - size.x / 2.0, square.min.y + EDGE), size);
+    match avoid {
+        Some(card) if card.is_positive() && plate.expand(EDGE).intersects(card) =>
+            plate.translate(vec2(0.0, card.bottom() + EDGE - plate.top())),
+        _ => plate,
+    }
+}
+
+/// Stats at the top middle of `square` (`stats_plate`): `Fps` is one
+/// value, `All` a two-column plate. No accent, no frame.
 pub(crate) fn stats(painter: &Painter, square: Rect, mode: StatsMode,
-                    stats: &Stats, opacity: f32) {
+                    stats: &Stats, opacity: f32, avoid: Option<Rect>) {
     let font = FontId::monospace(DATA);
     match mode {
         StatsMode::Fps => {
@@ -311,9 +326,7 @@ pub(crate) fn stats(painter: &Painter, square: Rect, mode: StatsMode,
             });
             let galley = painter.layout_job(job);
             let size = galley.size() + vec2(2.0 * PAD_X, 2.0 * PAD_Y);
-            let plate = Rect::from_min_size(
-                pos2(square.max.x - EDGE - size.x, square.min.y + EDGE),
-                size);
+            let plate = stats_plate(square, size, avoid);
             painter.rect_filled(plate, 0.0, scrim(opacity));
             painter.galley(plate.min + vec2(PAD_X, PAD_Y), galley,
                            Color32::PLACEHOLDER);
@@ -334,10 +347,11 @@ pub(crate) fn stats(painter: &Painter, square: Rect, mode: StatsMode,
             let value_width = values.iter()
                 .map(|galley| galley.size().x).fold(0.0f32, f32::max);
             let gap = 8.0;
-            let plate = Rect::from_min_size(
-                square.min + vec2(EDGE, EDGE),
+            let plate = stats_plate(
+                square,
                 vec2(label_width + gap + value_width + 2.0 * PAD_X,
-                     PITCH * rows.len() as f32 + 2.0 * PAD_Y));
+                     PITCH * rows.len() as f32 + 2.0 * PAD_Y),
+                avoid);
             painter.rect_filled(plate, 0.0, scrim(opacity));
             let label_right = plate.min.x + PAD_X + label_width;
             for (row, (label, value)) in
@@ -458,6 +472,26 @@ mod tests {
         assert_eq!(labels, ["fps", "cpu", "px"]);
         assert_eq!(small[0].1, "165");
         assert_eq!(small[2].1, "560×560 · 0 drops");
+    }
+
+    #[test]
+    fn the_stats_sit_top_middle_and_step_under_the_deck_card() {
+        let square = Rect::from_min_max(pos2(0.0, 36.0), pos2(980.0, 640.0));
+        let (one, plate) = (vec2(60.0, 20.0), vec2(180.0, 90.0));
+        let fps = stats_plate(square, one, None);
+        let all = stats_plate(square, plate, None);
+        // the one number and the whole plate: the same place
+        assert_eq!((fps.center().x, all.center().x), (490.0, 490.0));
+        assert_eq!((fps.top(), all.top()), (36.0 + EDGE, 36.0 + EDGE));
+        // the deck card's corner: what would lie on it steps under it,
+        // what clears it stays
+        let card = Rect::from_min_size(pos2(0.0, 36.0), vec2(408.0, 68.0));
+        assert_eq!(stats_plate(square, plate, Some(card)).top(), 104.0 + EDGE);
+        assert_eq!(stats_plate(square, plate, Some(card)).center().x, 490.0);
+        assert_eq!(stats_plate(square, one, Some(card)), fps);
+        // a card the fade has not brought down yet takes no room
+        let gone = Rect::from_min_size(pos2(0.0, 0.0), vec2(408.0, 0.0));
+        assert_eq!(stats_plate(square, plate, Some(gone)), all);
     }
 
     #[test]

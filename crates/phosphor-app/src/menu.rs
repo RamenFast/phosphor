@@ -121,11 +121,12 @@ fn card_origin(at: egui::Pos2, size: egui::Vec2, screen: Rect) -> egui::Pos2 {
          y.min(screen.bottom() - size.y).max(screen.top()))
 }
 
-/// The mini sheet's row pitch and whether the two rows that have keys
-/// (Stats, Snapshot) are kept, for a square of this side. 10 rows at 28
-/// need 280; under that the pitch is 24, and under 240 the list is 8.
-fn mini_rows(side: f32) -> (f32, bool) {
-    (if side >= 280.0 { 28.0 } else { PAGE_PITCH }, side >= 240.0)
+/// The mini sheet's row pitch, whether the two rows that have keys
+/// (Stats, Snapshot) are kept, and whether Auto gain is, for a square of
+/// this side. 11 rows at 28 need 308; under that the pitch is 24, under
+/// 264 Auto gain goes (10 rows), and under 240 the list is 8.
+fn mini_rows(side: f32) -> (f32, bool, bool) {
+    (if side >= 308.0 { 28.0 } else { PAGE_PITCH }, side >= 240.0, side >= 264.0)
 }
 
 fn stats_index(show: bool, detail: bool) -> usize {
@@ -355,7 +356,7 @@ impl Shell {
         let mut pressed_outside = false;
         match menu.kind {
             MenuKind::Mini => {
-                let (pitch, _) = mini_rows(screen.width().min(screen.height()));
+                let (pitch, _, _) = mini_rows(screen.width().min(screen.height()));
                 let on_scrim = Color32::from_gray(238);
                 let look = Look {
                     ink: on_scrim,
@@ -628,6 +629,18 @@ impl Shell {
         }
     }
 
+    /// Auto gain (Ben, 2026-12-08: "right click autogain on/off was a
+    /// pretty useful feature"; the old right-click had it and the card
+    /// had lost it). The row stays open, as the other toggles do.
+    fn menu_auto_gain(&mut self, ui: &mut egui::Ui, look: &Look) {
+        if menu_row(ui, look, "Auto gain",
+                    Slot::Toggle(self.settings.auto_gain, ""), false)
+            .clicked()
+        {
+            self.toggle_auto_gain();
+        }
+    }
+
     /// A row that does one thing and closes the menu.
     fn menu_act(&mut self, ui: &mut egui::Ui, look: &Look, label: &str,
                 key: &str, action: UiAction, out: &mut Outcome) {
@@ -659,6 +672,7 @@ impl Shell {
         if menu_row(ui, look, "Theme", Slot::Page(theme), false).clicked() {
             out.go = Some(MenuPage::Theme);
         }
+        self.menu_auto_gain(ui, look);
         if menu_row(ui, look, "Grid",
                     Slot::Toggle(self.settings.grid_enabled, "G"), false)
             .clicked()
@@ -722,7 +736,7 @@ impl Shell {
     /// its place over a game, the way back) and nothing else.
     fn menu_mini(&mut self, ui: &mut egui::Ui, look: &Look) -> Outcome {
         let mut out = Outcome::default();
-        let (_, whole) = mini_rows(ui.available_width());
+        let (_, whole, gain_row) = mini_rows(ui.available_width());
         self.menu_header(ui, look);
         let mode = self.mode_label();
         if menu_row(ui, look, "Mode", Slot::Page(mode), false).clicked() {
@@ -756,6 +770,9 @@ impl Shell {
             // a refusal answers with its reason in a toast
             self.actions.push(UiAction::PinToggle);
             out.close = true;
+        }
+        if gain_row {
+            self.menu_auto_gain(ui, look);
         }
         if whole {
             self.menu_stats(ui, look);
@@ -917,12 +934,15 @@ mod tests {
     #[test]
     fn the_mini_list_fits_its_square_without_scrolling() {
         for side in 192..=1000 {
-            let (pitch, whole) = mini_rows(side as f32);
-            let rows = if whole { 10.0 } else { 8.0 };
+            let (pitch, whole, gain_row) = mini_rows(side as f32);
+            let rows = 8.0 + if whole { 2.0 } else { 0.0 }
+                + if gain_row { 1.0 } else { 0.0 };
             assert!(rows * pitch <= side as f32, "side {side}");
         }
-        assert_eq!(mini_rows(308.0), (28.0, true));
-        assert_eq!(mini_rows(200.0), (24.0, false));
+        assert_eq!(mini_rows(308.0), (28.0, true, true));
+        assert_eq!(mini_rows(280.0), (24.0, true, true));
+        assert_eq!(mini_rows(250.0), (24.0, true, false));
+        assert_eq!(mini_rows(200.0), (24.0, false, false));
     }
 
     #[test]

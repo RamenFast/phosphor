@@ -337,11 +337,19 @@ impl Shell {
         }
     }
 
-    /// Whether the rail shows: a track is loaded, or the beam is
-    /// scoping an external player the rail can drive (design 3.1).
+    /// Whether the deck card shows: a track is loaded, or the beam is
+    /// scoping an external player the card can drive (design 3.1).
     pub(crate) fn rail_shown(&self) -> bool {
         self.player.playing.is_some()
             || self.transport_external_player().is_some()
+    }
+
+    /// The window's size class and whether the card is the local deck's
+    /// (a loaded track) or an external player's: what sizes the card.
+    pub(crate) fn deck_kind(&self, scope: egui::Rect)
+                            -> (crate::controls::SizeClass, bool) {
+        (crate::controls::SizeClass::of(scope.width(), scope.height()),
+         self.transport_external_player().is_none())
     }
 
     /// The scoped player's cover for the rail, as the track card has it
@@ -382,6 +390,8 @@ impl Shell {
         let palette = self.active_palette;
         let beam = crate::theme::beam_ink(self.current_theme().beam_color);
         let mut text_ids = std::mem::take(&mut self.text_focus_ids);
+        let window = ui.ctx().content_rect();
+        let class = crate::controls::SizeClass::of(window.width(), window.height());
         if let Some(player) = self.transport_external_player() {
             let art = self.external_rail_art(ui.ctx(), &player);
             let title = player.title.clone()
@@ -400,7 +410,7 @@ impl Shell {
                 local: None,
             };
             let events = crate::controls::rail(
-                ui, &palette, beam, &model, &mut text_ids);
+                ui, &palette, beam, class, &model, &mut text_ids);
             if let Some(client) = &self.mpris_client {
                 use crate::mpris_client::ClientCommand;
                 let bus = player.bus_name.clone();
@@ -455,7 +465,7 @@ impl Shell {
                 }),
             };
             let events = crate::controls::rail(
-                ui, &palette, beam, &model, &mut text_ids);
+                ui, &palette, beam, class, &model, &mut text_ids);
             for event in events {
                 self.apply_rail_event(event);
             }

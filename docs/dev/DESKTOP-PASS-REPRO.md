@@ -707,7 +707,7 @@ player is not seen here (no MPRIS player on the stage's bus).
 ## Rail cover for a scoped player — 2026-12-08 14:28-14:32 PST
 
 The stage's Phosphor runs under `dbus-run-session`, so no real player is on its bus. A silent mock MPRIS player
-(`docs/dev/desktop-pass-repro/mock-mpris.py <cover.png>`: Identity `Mockplay`, Playing, `galore` by `Oklou`, `mpris:artUrl` file://, plays no sound)
+(`mock-mpris.py <cover.png>` (kept out of the repo by the language law: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`): Identity `Mockplay`, Playing, `galore` by `Oklou`, `mpris:artUrl` file://, plays no sound)
 started inside the same session, before Phosphor. Source: the whole-output capture (`device:…analog-stereo.monitor`, a passive read), deck empty.
 - **4.12.1 installed binary:** the rail shows the cover, prev/pause/next and `galore — Oklou` in one row. The cover square is `cover.png`
   (looked at side by side: `desktop-pass-repro/rail-cover-vs-file.png`). `ctl toggle` paused and played the mock (its log: `status -> Paused`, `-> Playing`).
@@ -720,3 +720,25 @@ started inside the same session, before Phosphor. Source: the whole-output captu
   whole-output capture had signal, `quiet: false`: the live-signal case, not the asleep one); float on/off ok; quit, phosphor dumps 67 → 67.
   Installed by `dpkg -i` 14:35:32; `/usr/bin/phosphor` sha256 7803b3b2… == the smoked binary. Ben's Phosphor (pid 131665, opened 14:32:09)
   keeps 4.12.1 until it is reopened.
+
+## The deck card and the 14:41 list (4.13.0) — 2026-12-08 14:50-15:05 PST
+
+Worktree build on the stage (`run-wt.sh`; `run-wt-desk.sh` adds `~/.local/bin` to PATH so the desk's helper is found), silent `galore.flac` paused.
+- **The card at three widths** (`desktop-pass-repro/deck-card-three-widths.png`, looked at): 1100 wide, 408: cover, three buttons, VOL chip,
+  vacuum, shuffle, repeat, list, `galore — Oklou`, `0:01 / 0:40`, the seek line on the bottom edge. 700 wide, 280: volume, shuffle and repeat gone.
+  420 wide, 240: the three buttons, the artist elided. First try was 392 wide and the volume chip lay on the next button (the vacuum lamp is 48 wide, not 28).
+- **Stats** top middle at 1100; under the card at 700 and 420, where the plate would meet it. Mini: top middle. Float: top middle; while placing,
+  the hint alone (`v-sheet4` in the archive).
+- **Right-click**: the card has `Auto gain` with its lamp, between Theme and Grid.
+- **Playlist drawer** (L): starts under the card, 280 wide, to the floor. **Manual drawer**: the Player text names the deck card.
+- **Keys card** with the helper on PATH (`desktop-pass-repro/keys-card-desk.png`): six heads, DESK last with Super+O, Super+Ctrl+P, Super+Ctrl+O
+  each on one line, all of it inside a 700 px window without a scroll (at 22 px rows the Desk group was under the fold with nothing saying so).
+  Without the helper on PATH: five heads.
+- **An external player's card** (mock MPRIS, as above): cover, three buttons, title, 280 wide.
+- **Title bar** (SetupScripts 6972435; stage sway is the fork): `[app_id=phosphor] border normal 3` → pill, float/tile, title, roll, X (looked at);
+  M → `none` 314x314; M → `normal` 3, 1102x699.
+- **Max FPS** (4.12.2 binary, live whole-output signal, `quiet: false`): cap 480 → 162.7 fps at 165 Hz, 61.8 at 60 Hz, 162.8 back at 165; uncapped 162.7.
+  With no signal the log reads 480.0: that is the loop's ticks, nothing is drawn. A first reading of mine ("480 loses frames against Monitor's 165.0")
+  compared a live run with a quiet one and was taken back; cap 165 with a live signal read 162.7 too (the 4.12.2 smoke above).
+- **Glass in fullscreen** (4.12.2): a red window behind; the same point reads 204,35,34 through the glass windowed and 0,0,0 fullscreen.
+Look sheets: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`.

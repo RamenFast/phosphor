@@ -28,13 +28,13 @@ pub(crate) struct Rail {
     /// None = the ui's `slider_width`
     width: Option<f32>,
     hairline: bool,
-    top_edge: bool,
+    bottom_edge: bool,
 }
 
 impl Rail {
     pub(crate) fn new(min: f64, max: f64) -> Self {
         Self { min, max, step: 0.0, width: None,
-               hairline: false, top_edge: false }
+               hairline: false, bottom_edge: false }
     }
     pub(crate) fn step(mut self, step: f64) -> Self {
         self.step = step;
@@ -49,11 +49,12 @@ impl Rail {
         self.hairline = true;
         self
     }
-    /// Hang from the top of the space it is given (the seek on the
-    /// rail's top edge): the hit band is the ui's own height, the line
-    /// grows downward from the top and the handle hangs from it.
-    pub(crate) fn top_edge(mut self) -> Self {
-        self.top_edge = true;
+
+    /// Stand on the bottom of the space it is given (the seek on the deck
+    /// card's bottom edge): the hit band is the ui's own height, the line
+    /// grows upward from the bottom and the handle stands on it.
+    pub(crate) fn bottom_edge(mut self) -> Self {
+        self.bottom_edge = true;
         self
     }
 
@@ -92,7 +93,7 @@ impl Rail {
                        value: &mut f64) -> Response {
         let width = self.width.unwrap_or(ui.spacing().slider_width)
             .max(HANDLE.x * 2.0);
-        let height = if self.top_edge {
+        let height = if self.bottom_edge {
             ui.available_height().max(1.0)
         } else {
             ui.spacing().interact_size.y.max(HANDLE.y)
@@ -151,8 +152,8 @@ impl Rail {
             let painter = ui.painter();
             let scale = painter.pixels_per_point();
             let rail_height = if self.hairline { 2.0 + 4.0 * grow } else { 4.0 };
-            let middle = if self.top_edge {
-                rect.top() + rail_height / 2.0
+            let middle = if self.bottom_edge {
+                rect.bottom() - rail_height / 2.0
             } else {
                 rect.center().y
             };
@@ -168,8 +169,9 @@ impl Rail {
                 palette.ink_2);
             if grow > 0.0 {
                 let size = if self.hairline { HAIRLINE_HANDLE } else { HANDLE };
-                let handle = if self.top_edge {
-                    Rect::from_min_size(pos2(x - size.x / 2.0, rect.top()), size)
+                let handle = if self.bottom_edge {
+                    Rect::from_min_size(
+                        pos2(x - size.x / 2.0, rect.bottom() - size.y), size)
                 } else {
                     Rect::from_center_size(pos2(x, middle), size)
                 }.round_to_pixels(scale);

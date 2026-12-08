@@ -217,3 +217,16 @@ Greenhouse module `35-phosphor`. Both are proven on a stage first.
   (`on_picture::place_frame`): 0.6 for 1.2 s on entering, full while a move or a resize it started is running, 0.35 under
   the pointer, fading over 0.45 s. No login, no fork change. The force-SSD rule (68ff16f2) stays for every other window.
 - Known gap: a move Sway starts by itself (Super+drag) never reaches the mini, so it gets only the hover glow.
+
+## Part I: the deck card (4.13.0, Ben's list of 2026-12-08 14:41)
+
+Supersedes design 3.1's bottom rail and item 23's row. His words: "I would like the play/pause/prev/next and album art to stay in the top left";
+"The controls don't have to have that much dead space to the right of them, they can hang down and then leave the rest of the scope open"
+(sketch kept in the archive, `2026-12-08/phosphor-deck-card/ben-sketch-empty2zright.png`).
+
+- The transport is a card under the strip's left end, `controls::deck_card`: 68 high, the cover both rows high, the seek on its bottom edge.
+  Width by class and by who owns it (`deck_width`). It fades with the strip.
+- What was laid out against the rail now reads the window's floor (`uncovered`), and the card's corner is `deck_shadow`:
+  the track card and a stats plate that would meet it step under it; drawers that would lie on it start under it.
+- Stats are one place, top middle (`on_picture::stats_plate`). Auto gain is a menu row again (`toggle_auto_gain`, one path for the chip and the row).
+- Not done: a transport in the mini (its sheet has none); the card on the right for right-handed layouts; art larger than 56.

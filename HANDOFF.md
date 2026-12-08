@@ -1,5 +1,31 @@
 # Handoff — next session starts here
 
+## v4.13.0 CUT, not published (December 8, 2026 — the deck card, top-left)
+
+Branch `nexus/desktop-pass`, on top of 4.12.2 (`fa109b8`). Nothing is pushed or tagged. Ben's 14:41 list on 4.12 (FEEDBACK.md, 12-08).
+
+- **The rail is a deck card.** The transport left the full-width bottom bar for a card hanging under the strip's left end (68 high; 408 wide
+  for a local deck at 900+, 280 otherwise, 240 in the narrow class): the cover 56 square, previous / play / next and the deck's controls
+  beside it, title and time under them, the seek hairline on its bottom edge. The rest of the window is the scope's. The playlist drawer
+  (and the right drawer, in a window narrow enough to meet the card) starts under it; the quiet line and the toast sit on the window's floor.
+  The now-playing card shows only as the deck card fades, since they say the same thing in the same corner.
+- **Auto gain is back in the right-click menu** (card, and the mini's sheet from 264 px up).
+- **Stats sit top-middle**, the one number and the plate alike, in the window, the mini and the float; under the deck card where they would
+  meet. The float hides them while it is being placed (its hint has that spot).
+- **Keys and manual brought up to date.** The keys card has a Float group and, on a desk whose Sway binds Phosphor's chords
+  (`SWAYSOCK` + `phosphor-toggle` on PATH), a Desk group: Super+O, Super+Ctrl+P, Super+Ctrl+O. Manual drawer: a Float section, the deck card.
+- **The title bar** was never Phosphor's: Greenhouse's rule named `border pixel 2`. SetupScripts `6972435` removed it.
+
+**Answered, not changed:** Max FPS above the monitor. A Wayland window is shown once per refresh of its output (stage, live signal:
+162.7 fps at a 165 Hz headless output and 61.8 at 60 Hz, cap 480 and uncapped alike). Pacing is untouched; the hover text and the manual say so.
+
+**Not here, by design:** glass in fullscreen. Sway paints black behind a fullscreen window (stage: windowed over red reads 204,35,34,
+fullscreen 0,0,0). Ben, 14:51: do it in the SwayFX fork with the HDR build.
+
+**Not seen:** his desk; Spotify in the card; scale 2.
+
+**Next:** the SwayFX build: HDR trial + a see-through fullscreen window showing what is behind it (one logout for both).
+
 ## v4.12.2 CUT, not published (December 8, 2026 — the rail follows the scoped player)
 
 Branch `nexus/desktop-pass`, on top of 4.12.1 (`57849b9`). Nothing is pushed or tagged. Fix commit `2f3165e` (BUGLOG #36).
@@ -7,7 +33,7 @@ Branch `nexus/desktop-pass`, on top of 4.12.1 (`57849b9`). Nothing is pushed or 
 - **The rail repaints when the scoped player changes on its own.** Paused from elsewhere, or a new track with the card off: with the
   capture quiet the scope sleeps, and the rail kept its pause bars and old title until the pointer came by. Now any change to the
   player it draws marks the chrome dirty.
-- **4.12.1's rail cover is seen now**, on the stage, with a silent mock MPRIS player on the private bus (`docs/dev/desktop-pass-repro/mock-mpris.py`, REPRO
+- **4.12.1's rail cover is seen now**, on the stage, with a silent mock MPRIS player on the private bus (`mock-mpris.py` (kept out of the repo by the language law: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`), REPRO
   '## Rail cover for a scoped player'): the cover, prev/pause/next and `galore — Oklou` in one row.
 
 **Not seen:** Spotify itself on Ben's desk (an https cover through the cache, a real track change).

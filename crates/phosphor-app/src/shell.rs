@@ -152,6 +152,13 @@ fn launch_size_fix(got: (u32, u32), mini_size: i64, wanted: (u32, u32),
         .then_some(wanted)
 }
 
+/// The window's pacing in Hz; 0.0 is "no deadline". This is how often the
+/// loop asks to draw, not how often a frame is shown: on Wayland the
+/// compositor hands a window one frame per refresh of its output, so a cap
+/// above the monitor, or none, shows the monitor's rate (stage, 2026-12-08,
+/// a live signal on a headless output: cap 480 and uncapped both 162.7 fps
+/// at 165 Hz, the same build 61.8 at 60 Hz; Ben: "I set max fps to 480 and
+/// it seems fixed and 165").
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -3154,9 +3161,13 @@ impl Shell {
                         opacity: fade * opacity,
                     });
             }
-            if let Some(mode) = mode {
+            // while the float is placed its top middle says how: the
+            // stats come back when it is set
+            if let Some(mode) = mode
+                && !frame.is_some_and(|frame| frame.hint)
+            {
                 crate::on_picture::stats(
-                    &painter, square, mode, &stats, opacity);
+                    &painter, square, mode, &stats, opacity, None);
             }
             if let Some(frame) = frame {
                 crate::on_picture::place_frame(&painter, square, frame);
@@ -3935,9 +3946,16 @@ impl Shell {
                 self.chrome_fade(ctx, scope_area, editing)
             };
             // what is written on the picture sits where the chrome
-            // leaves it bare
-            let picture = crate::controls::uncovered(
-                scope_area, chrome, rail_shown);
+            // leaves it bare: under the strip, and under or beside the
+            // deck card in its top-left corner
+            let picture = crate::controls::uncovered(scope_area, chrome);
+            let deck = rail_shown.then(|| self.deck_kind(scope_area));
+            let deck_shadow = deck.map(|(class, local)|
+                crate::controls::deck_shadow(scope_area, chrome, class, local));
+            let under_deck = egui::Rect::from_min_max(
+                egui::pos2(picture.left(),
+                           deck_shadow.map_or(picture.top(), |card| card.bottom())),
+                picture.max);
             let central = egui::CentralPanel::default()
                 .frame(egui::Frame::NONE);
             central.show(ctx, |ui| {
@@ -4074,9 +4092,16 @@ impl Shell {
                     self.player.overlay_visible()
                 {
                     // the full window's card: art, title and the line
-                    // under it on the picture's scrim, top-left
+                    // under it on the picture's scrim, top-left. While
+                    // the deck card is up it says the same thing in the
+                    // same corner, so this one shows as that one leaves.
+                    let opacity = if deck.is_some() {
+                        opacity * (1.0 - chrome.clamp(0.0, 1.0))
+                    } else {
+                        opacity
+                    };
                     crate::on_picture::track_card(
-                        ui.painter(), picture,
+                        ui.painter(), under_deck,
                         &crate::on_picture::TrackCard {
                             title: &title,
                             subtitle: subtitle.as_deref(),
@@ -4182,7 +4207,7 @@ impl Shell {
                         drops: self.dropped_frames,
                     };
                     crate::on_picture::stats(
-                        ui.painter(), picture, mode, &stats, 1.0);
+                        ui.painter(), picture, mode, &stats, 1.0, deck_shadow);
                 }
                 // compose: the instruction sits at the centre of the
                 // empty scope in the data style and fades on the first
@@ -4233,7 +4258,7 @@ impl Shell {
                     }
                 }
             });
-            // the strip and the rail over the scope (items 25, 23, 26)
+            // the strip and the deck card over the scope (items 25, 23, 26)
             if chrome > 0.0 {
                 let fill = crate::controls::chrome_fill(
                     self.active_palette.surface,
@@ -4241,9 +4266,10 @@ impl Shell {
                 crate::controls::chrome_area(
                     ctx, "strip", crate::controls::strip_bar(scope_area),
                     fill, chrome, |ui| self.ui_strip(ui));
-                if rail_shown {
+                if let Some((class, local)) = deck {
                     crate::controls::chrome_area(
-                        ctx, "rail", crate::controls::rail_bar(scope_area),
+                        ctx, "rail",
+                        crate::controls::deck_card(scope_area, class, local),
                         fill, chrome, |ui| self.ui_rail(ui));
                 }
             }

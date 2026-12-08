@@ -928,5 +928,5 @@ and turned to a play triangle only when the pointer crossed the window. A new ti
 capture quiet the scope sleeps and `frame()` early-outs unless the chrome is dirty; only a title change with the card on set it.
 **Law:** the shell keeps the player the rail last drew; any difference marks the chrome dirty (and wakes a stopped loop).
 `ExternalPlayer` carries no position, so the ~1 Hz roster refresh is not a change.
-**Checks:** stage, silent mock player (`docs/dev/desktop-pass-repro/mock-mpris.py`) on the private bus, scope asleep, no pointer:
+**Checks:** stage, silent mock player (`mock-mpris.py` (kept out of the repo by the language law: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`)) on the private bus, scope asleep, no pointer:
 Pause over the bus → play triangle 3 s later; Play → pause bars 3 s later. 4.12.1 on the same steps stayed stale. Not seen: Spotify on Ben's desk.

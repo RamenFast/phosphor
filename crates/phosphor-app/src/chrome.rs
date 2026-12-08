@@ -171,6 +171,24 @@ impl Shell {
         }
     }
 
+
+    /// Auto gain on or off, from the strip's `GAIN AUTO` chip or the
+    /// menu's row. Off hands the gain back at the gain the trace is at
+    /// now, so the picture does not jump; on re-measures from the next
+    /// sound (`SignalTuning`). Saved either way.
+    pub(crate) fn toggle_auto_gain(&mut self) {
+        if self.settings.auto_gain {
+            self.settings.auto_gain = false;
+            self.settings.gain = self.effective_gain.clamp(
+                crate::protocol::GAIN_MIN as f32,
+                crate::protocol::GAIN_MAX as f32);
+        } else {
+            self.settings.auto_gain = true;
+        }
+        self.actions.push(UiAction::SignalTuning);
+        self.actions.push(UiAction::SaveSettings);
+    }
+
     /// What a readout chip did, applied as the old slider row did.
     pub(crate) fn apply_readout_event(
         &mut self, event: crate::controls::ReadoutEvent)
@@ -181,15 +199,7 @@ impl Shell {
                 self.settings.gain = gain;
                 self.actions.push(UiAction::SignalTuning);
             }
-            ReadoutEvent::AutoGainOff => {
-                // hand control back at the gain the trace is at now, so
-                // the picture does not jump
-                self.settings.auto_gain = false;
-                self.settings.gain = self.effective_gain.clamp(
-                    crate::protocol::GAIN_MIN as f32,
-                    crate::protocol::GAIN_MAX as f32);
-                self.actions.push(UiAction::SignalTuning);
-            }
+            ReadoutEvent::AutoGainOff => self.toggle_auto_gain(),
             ReadoutEvent::Glow(glow) => {
                 self.settings.persistence = glow;
                 self.actions.push(UiAction::RenderTuning);
@@ -206,17 +216,20 @@ impl Shell {
     /// lie over; `editing` says a text field holds the keyboard.
     pub(crate) fn chrome_fade(&mut self, ctx: &egui::Context, scope: egui::Rect,
                               editing: bool) -> f32 {
-        use crate::controls::{chrome_opacity, rail_bar, strip_bar, ChromeHold};
+        use crate::controls::{chrome_opacity, deck_card, strip_bar, ChromeHold};
         let now = std::time::Instant::now();
         let moved = ctx.input(|input| input.events.iter()
             .any(|event| matches!(event, egui::Event::PointerMoved(_))));
         if moved {
             self.chrome_motion = now;
         }
-        let rail = self.rail_shown();
+        let deck = self.rail_shown().then(|| {
+            let (class, local) = self.deck_kind(scope);
+            deck_card(scope, class, local)
+        });
         let over_chrome = ctx.input(|input| input.pointer.hover_pos())
             .is_some_and(|at| strip_bar(scope).contains(at)
-                || (rail && rail_bar(scope).contains(at)));
+                || deck.is_some_and(|card| card.contains(at)));
         let hold = ChromeHold {
             autohide: self.settings.controls_autohide,
             // while floating the picture is on the overlay: the main
@@ -258,7 +271,7 @@ impl Shell {
 
     /// The drawers over the scope (item 31): settings on the right,
     /// the playlist on the left, each sliding in from its side in
-    /// 150 ms between the strip and the rail. They take no room from
+    /// 150 ms under the strip (the playlist under the deck card). They take no room from
     /// the scope, so the picture under them never moves. When the
     /// window is too narrow for both, the one opened last stays. The
     /// right drawer holds the settings or the manual, never both: the
@@ -283,7 +296,10 @@ impl Shell {
             self.manual_open = false;
         }
         self.drawers_were = (left, right);
-        let rail = self.rail_shown();
+        let rail = self.rail_shown().then(|| {
+            let (class, local) = self.deck_kind(window);
+            crate::controls::deck_width(class, local).min(window.width())
+        });
         let fill = crate::controls::chrome_fill(
             self.active_palette.surface,
             self.settings.scope_glass.then(|| self.live_glass_alpha()));
@@ -577,7 +593,8 @@ impl Shell {
         if !self.keys_card_open {
             return;
         }
-        let out = crate::keys_card::keys_card(ctx, &self.active_palette);
+        let out = crate::keys_card::keys_card(
+            ctx, &self.active_palette, crate::keys_card::on_a_bound_desk());
         if out.closed {
             self.keys_card_open = false;
         }
@@ -593,7 +610,8 @@ impl Shell {
     /// book in the strip or Esc.
     pub(crate) fn ui_manual_drawer(&mut self, ctx: &egui::Context,
                                    sheet: crate::drawer::Sheet) {
-        let out = crate::drawer::manual_drawer(ctx, &self.active_palette, sheet);
+        let out = crate::drawer::manual_drawer(
+            ctx, &self.active_palette, sheet, crate::keys_card::on_a_bound_desk());
         if out.closed {
             self.manual_open = false;
         }

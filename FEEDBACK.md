@@ -66,3 +66,10 @@ Rules:
 - 2026-12-07 [ask] Note the current release as a "stable" checkpoint before the pass.
 - 2026-12-07 [ask] Do the pass on Mythos high, with Opus 5.5 help where possible.
 - 2026-12-07 [ask] After seeing the float on the stage ("it's beautiful"): "165fps would be ideal". The float should pace at his monitor's 165 Hz.
+- 2026-12-08 [ui] (14:41, on 4.12.x) "I would like the play/pause/prev/next and album art to stay in the top left". The transport and cover go back to the top-left.
+- 2026-12-08 [ui] "The controls don't have to have that much dead space to the right of them, they can hang down and then leave the rest of the scope open" (sketch: ~/Pictures/Snips/2026-12-08-empty2zright.png, an arrow from the bottom rail to a small box hanging under the strip's left end, "Empty 2 right").
+- 2026-12-08 [regression] "right click autogain on/off was a pretty useful feature". The menu card dropped the auto-gain toggle the old right-click had.
+- 2x 2026-12-08 [ask] "I still don't see title bar controls". First asked 12:59 as "when floating could we have our window boarders?" (picture: another window's ^ and X above Phosphor's bare 2 px frame); read then as the placing frame, which was a different ask of his.
+- 2026-12-08 [ui] "fps and more detailed stats, they should be in the same corner not swap corners upon toggle, let's go with top middle for the stats/fps values".
+- 2026-12-08 [question] "I set max fps to 480 and it seems fixed and 165, is this a technical limitation?"
+- 2026-12-08 [bugfix] Glass does not work in fullscreen ("glass wasn't working in fullscreen, seems to work otherwise").

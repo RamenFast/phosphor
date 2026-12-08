@@ -21,8 +21,17 @@ use crate::theme::{lerp_ink, Palette};
 
 /// The strip: one row along the top (design 3.1).
 pub(crate) const STRIP_HEIGHT: f32 = 36.0;
-/// The rail: one row along the bottom (design 3.1).
-pub(crate) const RAIL_HEIGHT: f32 = 40.0;
+/// The deck card: the transport, hanging under the strip's left end
+/// (Ben, 2026-12-08: "I would like the play/pause/prev/next and album art
+/// to stay in the top left", and of the bottom rail it replaced: "The
+/// controls don't have to have that much dead space to the right of
+/// them, they can hang down and then leave the rest of the scope open").
+/// Two rows beside the cover: 6 + 28 + 4 + 24 + 6.
+pub(crate) const DECK_HEIGHT: f32 = 68.0;
+/// The card's inset, all round.
+const DECK_PAD: f32 = 6.0;
+/// The cover's side: both rows high.
+const DECK_ART: f32 = DECK_HEIGHT - 2.0 * DECK_PAD;
 /// Every control's height, and an icon button's side (design 3.4).
 pub(crate) const CONTROL: f32 = 28.0;
 /// A readout chip's width (item 24).
@@ -32,10 +41,10 @@ const INSET: f32 = 12.0;
 /// Between groups; inside a group it is `ITEM_GAP`.
 const GROUP_GAP: f32 = 8.0;
 const ITEM_GAP: f32 = 4.0;
-/// The seek hairline's hit band along the rail's top edge; the row's
-/// controls start below it, so the two never fight for a press.
-const SEEK_BAND: f32 = (RAIL_HEIGHT - CONTROL) / 2.0;
-const ART: f32 = 28.0;
+/// The seek hairline's hit band along the card's bottom edge, the height
+/// of the card's inset: the rows end above it, so the two never fight for
+/// a press.
+const SEEK_BAND: f32 = DECK_PAD;
 const GLYPH: f32 = 16.0;
 const LAMP: f32 = 6.0;
 const CHIP_PAD: f32 = 6.0;
@@ -59,10 +68,10 @@ const MODE_MIN: f32 = 96.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SizeClass {
     /// under 560: the strip keeps LIVE, mode, mini and settings; the
-    /// rail play, title and time
+    /// deck card the cover, the transport, the title and the time
     Narrow,
     /// 560 to 899: the readout chips leave the strip and the source
-    /// chip is 140; volume, shuffle and repeat leave the rail for the
+    /// chip is 140; volume, shuffle and repeat leave the card for the
     /// menu
     Middle,
     /// 900 and up: everything
@@ -144,13 +153,29 @@ pub(crate) fn strip_bar(scope: Rect) -> Rect {
     Rect::from_min_size(scope.min, vec2(scope.width(), STRIP_HEIGHT))
 }
 
-/// The rail's bar over the scope: its bottom `RAIL_HEIGHT` rows.
-pub(crate) fn rail_bar(scope: Rect) -> Rect {
-    Rect::from_min_max(pos2(scope.left(), scope.bottom() - RAIL_HEIGHT),
-                       scope.max)
+/// The deck card's width: what its top row holds in `class` beside the
+/// cover. A local deck keeps its volume chip and four buttons at 900 and
+/// up (6 + 56 + 8 + 92 + 8 + 232 + 6 = 408); every other card
+/// leaves room for a title; the narrowest keeps 240.
+pub(crate) fn deck_width(class: SizeClass, local: bool) -> f32 {
+    match (class, local) {
+        (SizeClass::Wide, true) => 408.0,
+        (SizeClass::Narrow, _) => 240.0,
+        _ => 280.0,
+    }
 }
 
-/// The strip or the rail as an `egui::Area` over the scope (item 26):
+/// The deck card over the scope: under the strip, against the left edge,
+/// never wider than the scope. Everything right of it and under it is the
+/// picture's.
+pub(crate) fn deck_card(scope: Rect, class: SizeClass, local: bool) -> Rect {
+    Rect::from_min_size(
+        pos2(scope.left(), (scope.top() + STRIP_HEIGHT).min(scope.bottom())),
+        vec2(deck_width(class, local).min(scope.width()),
+             DECK_HEIGHT.min((scope.height() - STRIP_HEIGHT).max(0.0))))
+}
+
+/// The strip or the deck card as an `egui::Area` over the scope (item 26):
 /// `bar` filled with `fill`, everything in it at `opacity`. Nothing is
 /// shown at opacity 0, so the picture under it takes the pointer. The
 /// area is exactly `bar`, so it occludes the scope there and nowhere
@@ -251,17 +276,26 @@ pub(crate) fn chrome_opacity(previous: f32, since_motion: f32,
     }
 }
 
-/// The part of the scope the chrome leaves bare at `opacity`: what is
+/// The part of the scope the strip leaves bare at `opacity`: what is
 /// written on the picture (the track card, stats, the quiet line, the
-/// toast) sits in here, so the strip and the rail never cover it.
-pub(crate) fn uncovered(scope: Rect, opacity: f32, rail: bool) -> Rect {
-    let opacity = opacity.clamp(0.0, 1.0);
+/// toast) sits in here. The deck card hangs into its top-left corner
+/// (`deck_shadow`); its bottom edge is the window's.
+pub(crate) fn uncovered(scope: Rect, opacity: f32) -> Rect {
     let mut rect = scope;
-    rect.min.y += STRIP_HEIGHT * opacity;
-    if rail {
-        rect.max.y -= RAIL_HEIGHT * opacity;
-    }
+    rect.min.y += STRIP_HEIGHT * opacity.clamp(0.0, 1.0);
     rect
+}
+
+/// The corner of `uncovered` the deck card takes at `opacity`: the
+/// card's width, as much of its height as the fade has brought down.
+/// What is written at the top of the picture steps under it or beside it.
+pub(crate) fn deck_shadow(scope: Rect, opacity: f32, class: SizeClass,
+                          local: bool) -> Rect {
+    let opacity = opacity.clamp(0.0, 1.0);
+    let card = deck_card(scope, class, local);
+    Rect::from_min_size(
+        pos2(card.left(), scope.top() + STRIP_HEIGHT * opacity),
+        vec2(card.width(), card.height() * opacity))
 }
 
 /// The row's controls: `CONTROL` high, centred in a bar of `height`.
@@ -936,8 +970,8 @@ pub(crate) struct LocalDeck {
     pub seek: Option<(f64, f64)>,
 }
 
-/// What the rail shows: a loaded track, or the external player the
-/// beam is scoping (they share the one rail).
+/// What the deck card shows: a loaded track, or the external player the
+/// beam is scoping (they share the one card).
 pub(crate) struct RailModel<'a> {
     pub art: Option<egui::TextureId>,
     pub can_control: bool,
@@ -965,25 +999,42 @@ pub(crate) enum RailEvent {
     List,
 }
 
-/// The rail (design 3.1): art 28, previous / play / next, `title —
-/// artist` elided, time, volume chip, vacuum, shuffle, repeat, list;
-/// the seek bar a hairline on its top edge across the full width. A
-/// narrower size class keeps fewer (item 27): the middle one gives
-/// volume, shuffle and repeat to the menu; the narrowest keeps play,
-/// the title and the time. `ui` is the rail's whole bar.
+/// The deck card: the cover (56) at the left, both rows high; beside it
+/// previous / play / next and, at the row's right end, the local deck's
+/// volume chip, vacuum, shuffle, repeat and list; under them `title —
+/// artist` elided, and the time. The seek bar is a hairline on the card's
+/// bottom edge across its width. A narrower class keeps fewer of the
+/// deck's controls (item 27): the middle one gives volume, shuffle and
+/// repeat to the menu, the narrowest all five. `ui` is the whole card;
+/// `class` is the window's.
 pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
-                   model: &RailModel, text_ids: &mut std::collections::HashSet<Id>)
+                   class: SizeClass, model: &RailModel,
+                   text_ids: &mut std::collections::HashSet<Id>)
                    -> Vec<RailEvent> {
     let mut events = Vec::new();
-    let bar = ui.max_rect();
-    let class = SizeClass::of_bar(ui);
-    let full = class != SizeClass::Narrow;
-    let row = row_rect(bar);
+    let card = ui.max_rect();
     let local = model.local.as_ref();
+    let inner = card.shrink(DECK_PAD);
 
-    // the right end first, so the title takes what is left
-    let right = ui.scope_builder(UiBuilder::new().id_salt("rail-right")
-        .max_rect(row).layout(Layout::right_to_left(Align::Center)), |ui| {
+    let mut left_edge = inner.left();
+    if let Some(art) = model.art {
+        let rect = Rect::from_min_size(inner.min, vec2(DECK_ART, DECK_ART));
+        ui.put(rect, egui::Image::new(
+            egui::load::SizedTexture::new(art, rect.size())));
+        ui.painter().rect_stroke(rect, 0.0,
+            Stroke::new(1.0, palette.line), StrokeKind::Inside);
+        left_edge = rect.right() + GROUP_GAP;
+    }
+    let buttons = Rect::from_min_max(
+        pos2(left_edge, inner.top()),
+        pos2(inner.right().max(left_edge), inner.top() + CONTROL));
+    let text = Rect::from_min_max(
+        pos2(left_edge, buttons.bottom() + ITEM_GAP),
+        pos2(buttons.right(), inner.bottom()));
+
+    // the buttons' right end first: the deck's own controls
+    ui.scope_builder(UiBuilder::new().id_salt("rail-right")
+        .max_rect(buttons).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
         let Some(deck) = local else { return };
         let shows = |control: DeckControl| control.on_rail(class);
@@ -1028,60 +1079,61 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
             }
             text_ids.extend(output.editing);
         }
-        if let Some((shown, duration)) = deck.seek {
-            ui.add_space(GROUP_GAP - ITEM_GAP);
-            ui.label(egui::RichText::new(time_text(shown, duration))
-                .font(data_font()).color(palette.ink));
-        }
-    }).response.rect;
+    });
 
-    let left_rect = Rect::from_min_max(row.min,
-        pos2((right.left() - GROUP_GAP).max(row.left()), row.max.y));
+    // previous / play / next, in every class
     let mut left = ui.new_child(UiBuilder::new().id_salt("rail-left")
-        .max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
-    left.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+        .max_rect(buttons).layout(Layout::left_to_right(Align::Center)));
     left.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
-    if let Some(art) = model.art.filter(|_| full) {
-        let rect = left.add(egui::Image::new(
-            egui::load::SizedTexture::new(art, vec2(ART, ART)))).rect;
-        left.painter().rect_stroke(rect, 0.0,
-            Stroke::new(1.0, palette.line), StrokeKind::Inside);
-        left.add_space(GROUP_GAP - ITEM_GAP);
-    }
     left.add_enabled_ui(model.can_control, |ui| {
         let (back, forward) = if local.is_some() {
             ("Previous track in folder", "Next track in folder")
         } else {
             ("Previous track", "Next track")
         };
-        if full && icon_button(ui, palette, icon::SKIP_BACK, false, back)
-            .clicked()
-        {
+        if icon_button(ui, palette, icon::SKIP_BACK, false, back).clicked() {
             events.push(RailEvent::Previous);
         }
         let play = if model.playing { icon::PAUSE } else { icon::PLAY };
         if icon_button(ui, palette, play, false, model.play_hover).clicked() {
             events.push(RailEvent::PlayPause);
         }
-        if full && icon_button(ui, palette, icon::SKIP_FORWARD, false, forward)
+        if icon_button(ui, palette, icon::SKIP_FORWARD, false, forward)
             .clicked()
         {
             events.push(RailEvent::Next);
         }
     });
-    left.add_space(GROUP_GAP - ITEM_GAP);
-    left.add(egui::Label::new(title_job(palette, model.title, model.artist))
+
+    // the text row: the time at its right end, the title takes the rest
+    let time = ui.scope_builder(UiBuilder::new().id_salt("rail-time")
+        .max_rect(text).layout(Layout::right_to_left(Align::Center)), |ui| {
+        if let Some((shown, duration)) = local.and_then(|deck| deck.seek) {
+            ui.label(egui::RichText::new(time_text(shown, duration))
+                .font(data_font()).color(palette.ink));
+        }
+    }).response.rect;
+    let title_rect = Rect::from_min_max(text.min,
+        pos2((time.left() - GROUP_GAP).max(text.left()), text.max.y));
+    let mut title = ui.new_child(UiBuilder::new().id_salt("rail-title")
+        .max_rect(title_rect).layout(Layout::left_to_right(Align::Center)));
+    title.set_clip_rect(title_rect.intersect(ui.clip_rect()));
+    title.add(egui::Label::new(title_job(palette, model.title, model.artist))
         .truncate()).on_hover_text(model.hover);
 
-    // the seek hairline last, so its handle draws over the row
+    // the card's right edge, and its bottom edge: the seek hairline last,
+    // so its handle draws over the text row
+    ui.painter().vline(card.right() - 0.5, card.y_range(),
+                       Stroke::new(1.0, palette.line));
     match local.and_then(|deck| deck.seek) {
         Some((shown, duration)) => {
-            let band = Rect::from_min_size(bar.min, vec2(bar.width(), SEEK_BAND));
+            let band = Rect::from_min_max(
+                pos2(card.left(), card.bottom() - SEEK_BAND), card.max);
             let mut seek = ui.new_child(UiBuilder::new().id_salt("rail-seek")
                 .max_rect(band).layout(Layout::left_to_right(Align::Min)));
             let mut value = shown;
             let response = crate::rail::Rail::new(0.0, duration)
-                .width(bar.width()).hairline().top_edge()
+                .width(card.width()).hairline().bottom_edge()
                 .show(&mut seek, palette, &mut value)
                 .on_hover_text("Track position — drag to seek");
             if response.dragged() || response.changed() {
@@ -1089,7 +1141,7 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
             }
         }
         None => {
-            ui.painter().hline(bar.x_range(), bar.top() + 0.5,
+            ui.painter().hline(card.x_range(), card.bottom() - 0.5,
                                Stroke::new(1.0, palette.line));
         }
     }
@@ -1179,8 +1231,8 @@ mod tests {
     }
 
     /// One frame laid out as the shell lays it: the scope a frameless
-    /// CentralPanel, the strip and (given a model) the rail over it at
-    /// `opacity`.
+    /// CentralPanel, the strip and (given a model) the deck card over it
+    /// at `opacity`.
     fn window_frame(ctx: &egui::Context, raw: egui::RawInput, opacity: f32,
                     strip_model: &StripModel, rail_model: Option<&RailModel>)
                     -> Shown {
@@ -1207,17 +1259,16 @@ mod tests {
                                    opacity, |ui| {
                 shown.strip_events = strip(ui, &palette, strip_model, &mut ids);
             }).is_some();
+            let class = SizeClass::of(area.width(), area.height());
             if let Some(model) = rail_model {
-                rail_up = chrome_area(ctx, "rail", rail_bar(area), fill,
-                                      opacity, |ui| {
-                    shown.rail_events =
-                        rail(ui, &palette, Color32::GREEN, model, &mut ids);
+                let card = deck_card(area, class, model.local.is_some());
+                rail_up = chrome_area(ctx, "rail", card, fill, opacity, |ui| {
+                    shown.rail_events = rail(ui, &palette, Color32::GREEN,
+                                             class, model, &mut ids);
                 }).is_some();
+                shown.rail_controls = controls_in(ctx, card);
             }
             shown.strip_controls = controls_in(ctx, strip_bar(area));
-            if rail_model.is_some() {
-                shown.rail_controls = controls_in(ctx, rail_bar(area));
-            }
         });
         let area_rect = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id)));
         shown.strip = area_rect("strip").filter(|_| strip_up);
@@ -1338,7 +1389,8 @@ mod tests {
     }
 
     /// Item 26: the scope is the window; the strip is its top 36 rows
-    /// and the rail its bottom 40, as areas over it.
+    /// and the deck card hangs under the strip's left end, 68 high, as
+    /// areas over it. Right of the card and under it is the picture.
     #[test]
     fn the_scope_is_the_whole_window_and_the_chrome_lies_over_it() {
         let ctx = context();
@@ -1351,13 +1403,17 @@ mod tests {
                 vec2(width, height)), "the scope is the window at {width}");
             assert_eq!(shown.strip, Some(Rect::from_min_size(egui::Pos2::ZERO,
                 vec2(width, STRIP_HEIGHT))), "the strip at {width}");
-            assert_eq!(shown.rail, Some(Rect::from_min_max(
-                pos2(0.0, height - RAIL_HEIGHT), pos2(width, height))),
-                "the rail at {width}");
+            assert_eq!(shown.rail, Some(Rect::from_min_size(
+                pos2(0.0, STRIP_HEIGHT), vec2(408.0, DECK_HEIGHT))),
+                "the deck card at {width}");
             assert!(!shown.strip_controls.is_empty()
                     && !shown.rail_controls.is_empty());
         }
-        assert_eq!(STRIP_HEIGHT + RAIL_HEIGHT, 76.0);
+        assert_eq!((STRIP_HEIGHT, DECK_HEIGHT, DECK_ART), (36.0, 68.0, 56.0));
+        // the card never outgrows a small window
+        let small = Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 80.0));
+        assert_eq!(deck_card(small, SizeClass::Narrow, true),
+                   Rect::from_min_max(pos2(0.0, 36.0), pos2(200.0, 80.0)));
     }
 
     /// Item 26: where the chrome lies the pointer is the chrome's, even
@@ -1369,10 +1425,12 @@ mod tests {
         let targets = targets();
         let model = strip_model(&targets);
         let deck = local_model("galore");
-        // inside each bar's end inset, where no control is, and clear of
-        // the window's edge by more than egui's 5 px pointer radius (a
-        // pointer circle that leaves the area lets egui look behind it)
-        for at in [pos2(7.0, STRIP_HEIGHT / 2.0), pos2(7.0, 640.0 - 12.0)] {
+        // in the strip's end inset and between the card's two rows,
+        // where no control is, and clear of each area's edge by more
+        // than egui's 5 px pointer radius (a pointer circle that leaves
+        // the area lets egui look behind it)
+        for at in [pos2(7.0, STRIP_HEIGHT / 2.0),
+                   pos2(200.0, STRIP_HEIGHT + DECK_PAD + CONTROL + 2.0)] {
             let shown = settled(&ctx, moved_to(980.0, 640.0, at), 1.0,
                                 &model, Some(&deck));
             assert!(!shown.scope_hovered, "the chrome covers {at:?}");
@@ -1385,7 +1443,13 @@ mod tests {
         }
         let middle = settled(&ctx, moved_to(980.0, 640.0, pos2(490.0, 320.0)),
                              1.0, &model, Some(&deck));
-        assert!(middle.scope_hovered, "the picture between them is the scope's");
+        assert!(middle.scope_hovered, "the picture is the scope's");
+        // right of the card and where the rail used to lie, too
+        for at in [pos2(700.0, STRIP_HEIGHT + 30.0), pos2(100.0, 640.0 - 20.0)] {
+            let open = settled(&ctx, moved_to(980.0, 640.0, at), 1.0,
+                               &model, Some(&deck));
+            assert!(open.scope_hovered, "the scope has {at:?}");
+        }
     }
 
     fn live() -> ChromeHold {
@@ -1493,7 +1557,7 @@ mod tests {
     /// chrome leaves the picture bare: above the rail while it shows,
     /// the toast a clear row over the line, and back down when it goes.
     #[test]
-    fn the_toast_and_the_quiet_line_sit_above_the_rail() {
+    fn the_toast_and_the_quiet_line_sit_over_the_floor() {
         let ctx = context();
         for opacity in [1.0, 0.0] {
             let mut toast = Rect::NOTHING;
@@ -1502,7 +1566,7 @@ mod tests {
                 egui::CentralPanel::default().frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
                         scope = ui.max_rect();
-                        let picture = uncovered(scope, opacity, true);
+                        let picture = uncovered(scope, opacity);
                         crate::on_picture::quiet_line(ui.painter(), picture,
                             "no signal · Built-in Audio Analog Stereo");
                         let text = ui.painter().layout_no_wrap(
@@ -1515,8 +1579,8 @@ mod tests {
             let quiet = painted_text(&output).into_iter()
                 .find(|text| text.text.starts_with("no signal"))
                 .expect("the quiet line is painted");
-            let floor = if opacity > 0.0 { rail_bar(scope).top() }
-                        else { scope.bottom() };
+            // nothing of the chrome lies along the bottom any more
+            let floor = scope.bottom();
             assert!(quiet.rect.bottom() <= floor - 18.0 + 0.5,
                     "the line over the floor at {opacity}: {:?}", quiet.rect);
             assert!(quiet.rect.bottom() >= floor - 18.0 - 0.5,
@@ -1525,55 +1589,88 @@ mod tests {
                     "the toast clear of the line at {opacity}: {toast:?}");
             assert!(toast.top() > STRIP_HEIGHT);
         }
-        assert_eq!(uncovered(Rect::from_min_size(egui::Pos2::ZERO,
-            vec2(980.0, 640.0)), 1.0, false).top(), STRIP_HEIGHT,
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(980.0, 640.0));
+        assert_eq!(uncovered(window, 1.0).top(), STRIP_HEIGHT,
             "the track card and the stats start under the strip");
+        // the card's corner comes down with the fade
+        assert_eq!(deck_shadow(window, 1.0, SizeClass::Wide, true),
+                   deck_card(window, SizeClass::Wide, true));
+        assert_eq!(deck_shadow(window, 0.5, SizeClass::Wide, true),
+                   Rect::from_min_size(pos2(0.0, 18.0), vec2(408.0, 34.0)));
+        assert_eq!(deck_shadow(window, 0.0, SizeClass::Wide, true).height(), 0.0);
     }
 
     #[test]
-    fn the_rail_is_40_high_and_its_controls_share_one_top_edge() {
+    fn the_deck_card_is_68_high_and_its_buttons_share_one_top_edge() {
         let ctx = context();
         let long = "galore ".repeat(40);
         let targets = targets();
         let deck = local_model(&long);
-        // (width, controls on the row, 28x28 of them, volume chips) by
-        // class: play alone; previous, play, next, vacuum, list; all
-        for (width, on_row, squares, chips) in [(480.0, 1, 1, 0),
-                                                (640.0, 5, 4, 0),
-                                                (980.0, 8, 6, 1),
-                                                (1600.0, 8, 6, 1)] {
+        // (width, the card's width, controls on the button row, 28x28 of
+        // them, volume chips) by class: previous, play, next; those and
+        // vacuum, list; all eight
+        for (width, card_width, on_row, squares, chips) in [
+            (480.0, 240.0, 3, 3, 0), (640.0, 280.0, 5, 4, 0),
+            (980.0, 408.0, 8, 6, 1), (1600.0, 408.0, 8, 6, 1),
+        ] {
             let shown = settled(&ctx, input(width, 640.0), 1.0,
                                 &strip_model(&targets), Some(&deck));
-            let rail_rect = shown.rail.expect("the rail is up");
+            let card = shown.rail.expect("the deck card is up");
+            assert_eq!(card, Rect::from_min_size(pos2(0.0, STRIP_HEIGHT),
+                vec2(card_width, DECK_HEIGHT)), "the card at {width}");
             // (labels are selectable, so they sense too: the seek is
-            // told apart by sitting in the band on the top edge)
+            // told apart by sitting in the band on the bottom edge)
             let seek: Vec<_> = shown.rail_controls.iter()
-                .filter(|w| w.rect.top() == rail_rect.top()
+                .filter(|w| w.rect.bottom() == card.bottom()
                     && w.rect.height() <= SEEK_BAND).collect();
             assert_eq!(seek.len(), 1, "one seek hairline at {width}");
-            assert_eq!(seek[0].rect.width(), width, "seek spans the window");
+            assert_eq!(seek[0].rect.width(), card_width, "seek spans the card");
             let row: Vec<_> = shown.rail_controls.iter()
                 .filter(|w| w.rect.height() >= CONTROL).collect();
             // (the title may be elided but is a label, not a control)
-            assert_eq!(row.len(), on_row, "rail controls at {width}");
+            assert_eq!(row.len(), on_row, "card controls at {width}");
             for widget in &row {
                 assert_eq!(widget.rect.height(), CONTROL);
-                assert_eq!(widget.rect.top(),
-                           rail_rect.top() + (RAIL_HEIGHT - CONTROL) / 2.0,
+                assert_eq!(widget.rect.top(), card.top() + DECK_PAD,
                            "one top edge at {width}: {:?}", widget.rect);
-                assert!(widget.rect.right() <= width - INSET + 0.01);
+                assert!(widget.rect.left() >= card.left() + DECK_PAD - 0.01
+                        && widget.rect.right() <= card.right() - DECK_PAD + 0.01,
+                        "inside the card's inset at {width}: {:?}", widget.rect);
             }
             assert_eq!(row.iter().filter(|w| w.rect.width() == CONTROL)
                 .count(), squares, "28x28 icon buttons at {width}");
             assert_eq!(row.iter().filter(|w| w.rect.width() == CHIP_WIDTH)
                 .count(), chips, "the 84 px volume chip at {width}");
-            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
-            assert_eq!(rail_rect.bottom(), 640.0);
             // the time is painted in every class
             assert!(painted_text(&shown.output).iter()
                 .any(|text| text.text.contains("1:23 / 4:56")),
                 "the time at {width}");
         }
+    }
+
+    /// The card with a cover: the cover is 56 square in the card's inset,
+    /// and the rows start 8 right of it.
+    #[test]
+    fn the_cover_is_both_rows_high_and_the_rows_start_beside_it() {
+        let ctx = context();
+        let targets = targets();
+        let model = RailModel {
+            art: Some(egui::TextureId::Managed(0)),
+            ..local_model("galore")
+        };
+        let shown = settled(&ctx, input(980.0, 640.0), 1.0,
+                            &strip_model(&targets), Some(&model));
+        let card = shown.rail.expect("the deck card is up");
+        let first = shown.rail_controls.iter()
+            .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL))
+            .map(|w| w.rect.left()).fold(f32::INFINITY, f32::min);
+        assert_eq!(first, card.left() + DECK_PAD + DECK_ART + GROUP_GAP);
+        let title = painted_text(&shown.output).into_iter()
+            .find(|text| text.text.starts_with("galore"))
+            .expect("the title is painted");
+        assert!(title.rect.left() >= first - 0.5, "the title beside the cover");
+        assert!(title.rect.top() >= card.top() + DECK_PAD + CONTROL,
+                "the title under the buttons: {:?}", title.rect);
     }
 
     #[test]
@@ -1637,23 +1734,24 @@ mod tests {
     }
 
     /// The laid-out row as the eye would check it: every control inside
-    /// its bar's insets (the seek line spans the window), no two
-    /// controls on one pixel, no text cut by a clip, every elision
-    /// ending in `…`.
+    /// its bar's insets (the strip's 12, the card's 6; the seek line
+    /// spans the card), no two controls on one pixel, no text cut by a
+    /// clip, every elision ending in `…`.
     fn assert_row_reads(shown: &Shown, width: f32, at: &str) {
-        for (bar, controls) in [(shown.strip, &shown.strip_controls),
-                                (shown.rail, &shown.rail_controls)] {
+        for (bar, inset, controls) in [(shown.strip, INSET, &shown.strip_controls),
+                                       (shown.rail, DECK_PAD, &shown.rail_controls)] {
             let Some(bar) = bar else { continue };
+            assert!(bar.right() <= width + 0.01, "wider than the window at {at}");
             for widget in controls.iter() {
                 assert!(bar.contains_rect(widget.rect),
                         "outside its bar at {at}: {:?}", widget.rect);
                 if widget.rect.height() > SEEK_BAND {
-                    assert!(widget.rect.left() >= INSET - 0.01
-                            && widget.rect.right() <= width - INSET + 0.01,
+                    assert!(widget.rect.left() >= bar.left() + inset - 0.01
+                            && widget.rect.right() <= bar.right() - inset + 0.01,
                             "past the inset at {at}: {:?}", widget.rect);
                 }
-                // the seek line is a band over the rail's top edge, the
-                // row starts under it
+                // the seek line is a band on the card's bottom edge, the
+                // rows end over it
                 for other in controls.iter().filter(|o| o.id != widget.id) {
                     assert!(!overlap(widget.rect, other.rect),
                             "two controls on one pixel at {at}: {:?} {:?}",
@@ -1789,7 +1887,7 @@ mod tests {
     }
 
     #[test]
-    fn an_external_player_gets_the_same_rail_without_the_deck() {
+    fn an_external_player_gets_the_same_card_without_the_deck() {
         let ctx = context();
         let targets = targets();
         let model = RailModel {
@@ -1800,7 +1898,8 @@ mod tests {
         let shown = settled(&ctx, input(980.0, 640.0), 1.0,
                             &strip_model(&targets), Some(&model));
         assert!(shown.rail_events.is_empty());
-        assert_eq!(shown.rail.map(|rect| rect.height()), Some(RAIL_HEIGHT));
+        assert_eq!(shown.rail.map(|rect| rect.size()),
+                   Some(vec2(280.0, DECK_HEIGHT)), "an external player's card");
         let squares = shown.rail_controls.iter()
             .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).count();
         assert_eq!(squares, 3, "previous, play, next only");
