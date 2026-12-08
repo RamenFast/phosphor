@@ -53,7 +53,6 @@ pub(crate) enum Corner {
 }
 
 impl Corner {
-    #[allow(dead_code)] // `ctl float` uses it: the next commit
     pub(crate) fn parse(name: &str) -> Option<Corner> {
         match name {
             "tl" => Some(Corner::TopLeft),
@@ -239,7 +238,7 @@ impl Overlay {
         }
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: crate::shell::select_surface_format(&capabilities.formats, device_features),
+            format: float_format(&capabilities.formats, device_features),
             width: place.size.max(1),
             height: place.size.max(1),
             present_mode,
@@ -358,6 +357,26 @@ impl Drop for Overlay {
     }
 }
 
+/// The float needs real alpha. A 10-bit colour format carries two bits of
+/// it, four steps, and a soft edge becomes bands: eight-bit, not sRGB,
+/// first; the window's own choice only when neither is offered.
+fn float_format(formats: &[wgpu::TextureFormat], device_features: wgpu::Features) -> wgpu::TextureFormat {
+    [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
+        .into_iter()
+        .find(|wanted| formats.contains(wanted))
+        .unwrap_or_else(|| crate::shell::select_surface_format(formats, device_features))
+}
+
+/// The shader's look number and backing strength for a backing name.
+/// A name nobody knows is the default, vignette.
+pub(crate) fn look_of(backing: &str, strength: f32) -> (f32, f32) {
+    match backing {
+        "off" => (1.0, 0.0),
+        "solid" => (3.0, strength.clamp(0.0, 1.0)),
+        _ => (2.0, strength.clamp(0.0, 1.0)),
+    }
+}
+
 fn apply_place(layer: &LayerSurface, place: Place) {
     let (top, right, bottom, left) = place.margins();
     layer.set_anchor(place.anchor());
@@ -431,6 +450,24 @@ impl ProvidesRegistryState for Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_float_takes_eight_bits_of_alpha_over_ten_of_colour() {
+        use wgpu::TextureFormat as F;
+        let none = wgpu::Features::empty();
+        assert_eq!(float_format(&[F::Rgb10a2Unorm, F::Bgra8UnormSrgb, F::Bgra8Unorm], none), F::Bgra8Unorm);
+        assert_eq!(float_format(&[F::Rgb10a2Unorm, F::Rgba8Unorm], none), F::Rgba8Unorm);
+        // nothing eight-bit offered: what the window would take
+        assert_eq!(float_format(&[F::Rgb10a2Unorm], none), F::Rgb10a2Unorm);
+    }
+
+    #[test]
+    fn a_backing_name_becomes_a_look() {
+        assert_eq!(look_of("off", 0.45), (1.0, 0.0));
+        assert_eq!(look_of("vignette", 0.45), (2.0, 0.45));
+        assert_eq!(look_of("solid", 7.0), (3.0, 1.0));
+        assert_eq!(look_of("fog", 0.3), (2.0, 0.3));
+    }
 
     #[test]
     fn corner_names_round_trip() {

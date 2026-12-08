@@ -23,6 +23,17 @@ pub struct Settings {
     pub window_y: Option<i64>,
     pub start_in_mini: bool,
     pub mini_size: i64,
+    /// The float (the scope over a fullscreen game): which corner (tl tr
+    /// bl br), how far in from that corner's two edges, the square's side.
+    pub float_corner: String,
+    pub float_inset_x: i64,
+    pub float_inset_y: i64,
+    pub float_size: i64,
+    /// The whole float's opacity, 0.1..1.
+    pub float_opacity: f32,
+    /// What sits behind the beam: off, vignette, solid; and how dark, 0..1.
+    pub float_backing: String,
+    pub float_backing_strength: f32,
     pub mini_x: Option<i64>,
     pub mini_y: Option<i64>,
     // signal
@@ -99,6 +110,13 @@ impl Default for Settings {
             window_y: None,
             start_in_mini: false,
             mini_size: 280,
+            float_corner: "tr".into(),
+            float_inset_x: 24,
+            float_inset_y: 96,
+            float_size: 280,
+            float_opacity: 0.85,
+            float_backing: "vignette".into(),
+            float_backing_strength: 0.45,
             mini_x: None,
             mini_y: None,
             display_mode: "xy".into(),
@@ -191,6 +209,13 @@ const OWNED_KEYS: &[&str] = &[
     "window_y",
     "start_in_mini",
     "mini_size",
+    "float_corner",
+    "float_inset_x",
+    "float_inset_y",
+    "float_size",
+    "float_opacity",
+    "float_backing",
+    "float_backing_strength",
     "mini_x",
     "mini_y",
     "display_mode",
@@ -299,6 +324,17 @@ impl Settings {
             serde_json::Value::as_bool
         );
         take!("mini_size", settings.mini_size, integer);
+        take!("float_corner", settings.float_corner, string);
+        take!("float_inset_x", settings.float_inset_x, integer);
+        take!("float_inset_y", settings.float_inset_y, integer);
+        take!("float_size", settings.float_size, integer);
+        take!("float_opacity", settings.float_opacity, float);
+        take!("float_backing", settings.float_backing, string);
+        take!(
+            "float_backing_strength",
+            settings.float_backing_strength,
+            float
+        );
         take!("mini_x", settings.mini_x, optional_int);
         take!("mini_y", settings.mini_y, optional_int);
         take!("display_mode", settings.display_mode, string);
@@ -455,6 +491,16 @@ impl Settings {
         map.insert("window_y".into(), opt_int(&self.window_y));
         map.insert("start_in_mini".into(), self.start_in_mini.into());
         map.insert("mini_size".into(), self.mini_size.into());
+        map.insert("float_corner".into(), self.float_corner.clone().into());
+        map.insert("float_inset_x".into(), self.float_inset_x.into());
+        map.insert("float_inset_y".into(), self.float_inset_y.into());
+        map.insert("float_size".into(), self.float_size.into());
+        map.insert("float_opacity".into(), f(self.float_opacity));
+        map.insert("float_backing".into(), self.float_backing.clone().into());
+        map.insert(
+            "float_backing_strength".into(),
+            f(self.float_backing_strength),
+        );
         map.insert("mini_x".into(), opt_int(&self.mini_x));
         map.insert("mini_y".into(), opt_int(&self.mini_y));
         map.insert("display_mode".into(), self.display_mode.clone().into());

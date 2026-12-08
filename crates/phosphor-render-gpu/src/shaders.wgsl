@@ -136,8 +136,11 @@ struct CompositeUniforms {
     // 0 offline — output identical to wave 1.
     hw_encode: f32,
     grid_angle: f32,          // radians, centered grid coordinates only
-    _pad3: f32,
-    _pad4: f32,
+    // 0 = a window (everything below as it was). The float: 1 = no
+    // backing, 2 = vignette, 3 = solid; scope_alpha is then the
+    // backing's strength.
+    float_look: f32,
+    float_opacity: f32,       // the whole float, 0..1 (float only)
 }
 
 @group(0) @binding(0) var composite_energy: texture_2d<f32>;
@@ -200,6 +203,7 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
     }
     color += srgb_to_linear(composite.beam_color.rgb) * glow
         + srgb_to_linear(composite.flash_color.rgb) * flash * 0.6;
+    let linear_color = color;
     if composite.hw_encode < 0.5 {
         color = pow(color, vec3f(1.0 / 2.2));
     }
@@ -210,6 +214,45 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
                       * 43758.5453);
     let brightness = max(color.r, max(color.g, color.b));
     let dither_gate = select(smoothstep(0.0, 0.004, brightness), 0.0, composite.hw_encode >= 1.5);
+    if composite.float_look > 0.5 {
+        // The float hangs over someone else's picture. The glass path
+        // below lays the beam over what is behind it, so a fading tail
+        // reads as a shadow there. Here the veil (how far what is
+        // behind is dimmed toward the background colour) and the
+        // beam's light are kept apart, and the light adds.
+        let half_side = composite.viewport * 0.5;
+        // 0 at the centre, 1 at the middle of an edge
+        let radius = length((local - half_side) / half_side);
+        var veil = 0.0;
+        // the beam fades before the square ends: no cut line in the air
+        var edge = 1.0 - smoothstep(0.80, 1.0, radius);
+        if composite.float_look > 2.5 {
+            veil = composite.scope_alpha;
+            edge = 1.0;
+        } else if composite.float_look > 1.5 {
+            veil = composite.scope_alpha
+                * (1.0 - smoothstep(0.62, 1.0, radius));
+        }
+        let backing = srgb_to_linear(composite.background_color.rgb);
+        let light = max(linear_color - backing, vec3f(0.0)) * edge;
+        var lit = light;             // the light alone, on nothing
+        var pane = backing + light;  // the light on the backing colour
+        if composite.hw_encode < 0.5 {
+            lit = pow(lit, vec3f(1.0 / 2.2));
+            pane = pow(pane, vec3f(1.0 / 2.2));
+        }
+        let lit_peak = max(lit.r, max(lit.g, lit.b));
+        // the beam's own body: a bright core covers what is behind it,
+        // a faint tail covers only as much as premultiplied alpha
+        // demands (colour never above alpha), so it glows
+        let body = max(lit_peak, smoothstep(0.12, 0.55, lit_peak));
+        let float_alpha = clamp(veil + (1.0 - veil) * body, 0.0, 1.0);
+        let grain = vec3f((noise - 0.5) / 255.0)
+            * smoothstep(0.0, 0.004, lit_peak);
+        let float_rgb = clamp(veil * pane + (1.0 - veil) * lit + grain,
+                              vec3f(0.0), vec3f(float_alpha));
+        return vec4f(float_rgb, float_alpha) * composite.float_opacity;
+    }
     // glass: the pane is scope_alpha; the beam's own light raises opacity
     let alpha = clamp(composite.scope_alpha
                       + (1.0 - composite.scope_alpha) * brightness * 2.0,

@@ -2758,6 +2758,19 @@ impl Shell {
         segments
     }
 
+    /// Where the settings put the float. A corner name nobody knows is the
+    /// default corner; sizes are held to what a screen can carry.
+    fn float_place(&self) -> crate::overlay::Place {
+        let fallback = crate::overlay::Place::default();
+        crate::overlay::Place {
+            corner: crate::overlay::Corner::parse(
+                &self.settings.float_corner).unwrap_or(fallback.corner),
+            inset_x: self.settings.float_inset_x.clamp(0, 4096) as u32,
+            inset_y: self.settings.float_inset_y.clamp(0, 4096) as u32,
+            size: self.settings.float_size.clamp(140, 1000) as u32,
+        }
+    }
+
     /// Float on or off. Ok(is it on now), or the plain reason it cannot be.
     fn set_float(&mut self, on: bool, graphics: &mut Graphics)
                  -> Result<bool, String> {
@@ -2787,7 +2800,7 @@ impl Shell {
         let overlay = crate::overlay::Overlay::open(
             &graphics.instance, &graphics.adapter,
             graphics.device.features(), graphics.config.present_mode,
-            crate::overlay::Place::default(),
+            self.float_place(),
             Box::new(move || { let _ = proxy.send_event(()); }))?;
         geom_log!("float: on, {:?}, format {:?}, present {:?}",
                   overlay.place(), overlay.format(), overlay.present_mode());
@@ -2824,14 +2837,23 @@ impl Shell {
                 if advancing {
                     gpu.advance(&segments);
                 }
-                // clear backing for now: only the beam's own light is
-                // opaque. The vignette comes with the float's look.
-                gpu.scope_alpha = 0.0;
+                // the float's look rides on the renderer for this one
+                // composite; the window's own values come back after
+                let window_alpha = gpu.scope_alpha;
+                let (look, strength) = crate::overlay::look_of(
+                    &self.settings.float_backing,
+                    self.settings.float_backing_strength);
+                gpu.float_look = look;
+                gpu.scope_alpha = strength;
+                gpu.float_opacity =
+                    self.settings.float_opacity.clamp(0.1, 1.0);
                 gpu.theme = theme;
-                gpu.composite_into(
+                gpu.composite_into_format(
                     &mut encoder, &view,
                     (0.0, 0.0, width as f32, height as f32),
-                    Some(wgpu::Color::TRANSPARENT));
+                    Some(wgpu::Color::TRANSPARENT), float.format());
+                gpu.float_look = 0.0;
+                gpu.scope_alpha = window_alpha;
             }
             graphics.queue.submit([encoder.finish()]);
             frame.present();

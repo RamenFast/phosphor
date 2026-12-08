@@ -43,6 +43,10 @@ pub struct GpuRenderer {
     decay_pipeline: wgpu::RenderPipeline,
     beam_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    /// The composite pipeline again, for a surface whose format is not the
+    /// window's (the float). Built on first use, rebuilt if the format moves.
+    float_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    shader: wgpu::ShaderModule,
     decay_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
     decay_uniforms: wgpu::Buffer,
@@ -60,6 +64,12 @@ pub struct GpuRenderer {
     /// Radians applied only to centered grid coordinates. Zero is Cartesian.
     pub grid_angle: f32,
     pub scope_alpha: f32,
+    /// The float's look, set by the caller around its own composite: 0 a
+    /// window (bytes unchanged), 1 float with no backing, 2 vignette,
+    /// 3 solid. `scope_alpha` is then the backing's strength.
+    pub float_look: f32,
+    /// The whole float's opacity, 0..1. Read only when `float_look` > 0.
+    pub float_opacity: f32,
     /// Surface view is sRGB: the hardware encodes, the shader must
     /// NOT apply its manual gamma (double-encode washes the beam —
     /// wave-2.5 receipt). Offline stays false → bytes unchanged.
@@ -183,6 +193,58 @@ fn create_energy_pair(device: &wgpu::Device, format: wgpu::TextureFormat,
     Ok(pair)
 }
 
+/// What the composite shader must do about gamma for a target format:
+/// 0 encode by hand, 1 the hardware encodes (sRGB view), 2 linear float.
+fn transfer_for(format: wgpu::TextureFormat) -> f32 {
+    if format == wgpu::TextureFormat::Rgba16Float {
+        2.0
+    } else if format.is_srgb() {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// The composite pipeline for one target format.
+fn composite_pipeline_for(device: &wgpu::Device,
+                          shader: &wgpu::ShaderModule,
+                          layout: &wgpu::BindGroupLayout,
+                          format: wgpu::TextureFormat)
+                          -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(
+        &wgpu::PipelineLayoutDescriptor {
+            label: Some("composite"),
+            bind_group_layouts: &[layout],
+            push_constant_ranges: &[],
+        });
+    device.create_render_pipeline(
+        &wgpu::RenderPipelineDescriptor {
+            label: Some("composite"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("composite_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        })
+}
+
 impl GpuRenderer {
     /// Headless renderer. `supersample` may be shed to 1 under
     /// allocation pressure — check `shed_supersample`.
@@ -225,13 +287,7 @@ impl GpuRenderer {
         renderer.retained_copy_supported = adapter.get_texture_format_features(energy_format).allowed_usages.contains(
             wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING);
         renderer.hardware_encodes = surface_format.is_srgb();
-        renderer.output_transfer = if surface_format == wgpu::TextureFormat::Rgba16Float {
-            2.0
-        } else if surface_format.is_srgb() {
-            1.0
-        } else {
-            0.0
-        };
+        renderer.output_transfer = transfer_for(surface_format);
         renderer.timer = GpuTimer::new(&renderer.device, &renderer.queue);
         eprintln!(
             "phosphor: scope {}x{} ss{} energy {:?} surface {:?} \
@@ -428,33 +484,8 @@ hw_encode={}",
                 cache: None,
             });
 
-        let composite_pipeline = device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("composite"),
-                layout: Some(&pipeline_layout(&composite_layout,
-                                              "composite")),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("fullscreen_vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("composite_fs"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: composite_format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview: None,
-                cache: None,
-            });
+        let composite_pipeline = composite_pipeline_for(
+            &device, &shader, &composite_layout, composite_format);
 
         let uniform_buffer = |label, size| device.create_buffer(
             &wgpu::BufferDescriptor {
@@ -505,6 +536,8 @@ hw_encode={}",
             decay_pipeline,
             beam_pipeline,
             composite_pipeline,
+            float_pipeline: None,
+            shader,
             decay_layout,
             composite_layout,
             decay_uniforms,
@@ -520,6 +553,8 @@ hw_encode={}",
             grid_spacing_fraction: 0.1125,
             grid_angle: 0.0,
             scope_alpha: 1.0,
+            float_look: 0.0,
+            float_opacity: 1.0,
             hardware_encodes: false,
             output_transfer: 0.0,
             output_format: composite_format,
@@ -723,7 +758,7 @@ hw_encode={}",
             f32::from_bits(self.supersample),
             self.scope_alpha, origin.0, origin.1,
             self.output_transfer,
-            self.grid_angle, 0.0, 0.0,
+            self.grid_angle, self.float_look, self.float_opacity,
         ]
     }
 
@@ -793,7 +828,41 @@ hw_encode={}",
                           view: &wgpu::TextureView,
                           viewport: (f32, f32, f32, f32),
                           clear: Option<wgpu::Color>) {
+        self.composite_pass(encoder, view, viewport, clear,
+                            self.output_format);
+    }
+
+    /// `composite_into` for a surface whose format is not the window's.
+    /// The float asks for eight bits of alpha where the window may hold
+    /// two (Rgb10a2), and two bits turn a soft edge into bands.
+    pub fn composite_into_format(&mut self,
+                                 encoder: &mut wgpu::CommandEncoder,
+                                 view: &wgpu::TextureView,
+                                 viewport: (f32, f32, f32, f32),
+                                 clear: Option<wgpu::Color>,
+                                 format: wgpu::TextureFormat) {
+        self.composite_pass(encoder, view, viewport, clear, format);
+    }
+
+    fn composite_pass(&mut self, encoder: &mut wgpu::CommandEncoder,
+                      view: &wgpu::TextureView,
+                      viewport: (f32, f32, f32, f32),
+                      clear: Option<wgpu::Color>,
+                      format: wgpu::TextureFormat) {
+        let foreign = format != self.output_format;
+        if foreign
+            && self.float_pipeline.as_ref().map(|held| held.0)
+                != Some(format)
+        {
+            self.float_pipeline = Some((format, composite_pipeline_for(
+                &self.device, &self.shader, &self.composite_layout,
+                format)));
+        }
+        // the gamma step follows the surface being drawn, not the window
+        let window_transfer = self.output_transfer;
+        self.output_transfer = transfer_for(format);
         let bind_group = self.prepare_composite((viewport.0, viewport.1));
+        self.output_transfer = window_transfer;
         let mut pass = encoder.begin_render_pass(
             &wgpu::RenderPassDescriptor {
                 label: Some("composite live"),
@@ -812,7 +881,11 @@ hw_encode={}",
                     })],
                 ..Default::default()
             });
-        pass.set_pipeline(&self.composite_pipeline);
+        let pipeline = match self.float_pipeline.as_ref() {
+            Some(held) if foreign => &held.1,
+            _ => &self.composite_pipeline,
+        };
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_viewport(viewport.0, viewport.1, viewport.2, viewport.3,
                           0.0, 1.0);
@@ -1032,7 +1105,7 @@ mod tests {
             "viewport: vec2f,", "grid_spacing: f32,",
             "grid_enabled: f32,", "supersample: i32,",
             "scope_alpha: f32,", "origin: vec2f,", "hw_encode: f32,",
-            "grid_angle: f32,", "_pad3: f32,", "_pad4: f32,",
+            "grid_angle: f32,", "float_look: f32,", "float_opacity: f32,",
         ]);
     }
 
@@ -1058,7 +1131,7 @@ mod tests {
             0.1, 0.2, 0.3, 0.0, 0.4, 0.5, 0.6, 0.0,
             0.7, 0.8, 0.9, 0.0, 0.01, 0.02, 0.03, 0.0,
             8.0, 6.0, 1.5, 0.0, f32::from_bits(2), 0.4,
-            137.0, 41.0, 1.0, 0.0, 0.0, 0.0,
+            137.0, 41.0, 1.0, 0.0, 0.0, 1.0,
         ];
         assert_eq!(before.map(f32::to_bits), expected.map(f32::to_bits));
         gpu.grid_angle = std::f32::consts::FRAC_PI_4;
