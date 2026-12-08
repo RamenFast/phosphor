@@ -1,5 +1,22 @@
 # Handoff — next session starts here
 
+## v4.11.0 CUT, not published (December 8, 2026 — the mini's frame)
+
+Branch `nexus/desktop-pass`, on top of 4.10.0 (`e862e66`, package smoke `23e35ba`). Nothing is pushed or tagged. Feature commit `104d405`.
+Ben, 12-08: 「Definitely want the mini player to have that intelligent border behavior」 (the frame helps line it up, is unneeded once set,
+a faint glow on hover).
+
+- **The mini's frame is its own.** The float's 2 px frame: 0.6 for 1.2 s on entering the mini, full while a move or resize the mini started
+  runs, 0.35 under the pointer, fading over 0.45 s.
+- **Sway's border comes off while it is the mini.** `sway_border.rs` asks Sway over `SWAYSOCK` for `[con_id=N] border none` and gives back the
+  border it wore when the mini is left. Away from Sway nothing is asked. probe: `window.sway_border_off`. Our compositor's force-SSD stays
+  for every other window (PLAN Part H says why this lives in Phosphor).
+
+Proven on the stage: REPRO "The mini's frame". **Not seen:** XWayland, Ben's desk, a Super+drag move (Sway's own; the mini gets the hover glow only).
+
+**Next** (Ben's list, 12-08): the grid as a fixed frame like the mobile app's; a beam-shaped shadow behind the float; a scoped player's cover
+art in the rail; the HDR trial.
+
 ## v4.10.0 CUT, not published (December 8, 2026 — the float in the hand)
 
 Branch `nexus/desktop-pass`, on top of 4.9.0 (`c07c770`). Nothing is pushed, tagged `v4.10.0`, or released. A local .deb comes from `packaging/build-deb.sh`.
