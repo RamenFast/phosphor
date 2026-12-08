@@ -1,11 +1,45 @@
 # Phosphor 4.0 — the manual
 
 Everything the instrument does, in the order you'll meet it. The
-essentials also live inside the app: the book icon, left of the gear.
+essentials also live inside the app: the book icon, left of the gear,
+opens them in a drawer, and `?` shows the keys.
+
+## The window
+
+The scope is the whole window. Two thin rows lie over it:
+
+- **The strip** (top): the LIVE lamp, the source chip, the MODE chip,
+  the GAIN / GLOW / BEAM chips, then snapshot, clip, float, mini, the
+  manual and settings.
+- **The rail** (bottom, while a track is loaded or another player is
+  linked): cover art, previous / play / next, title — artist, time,
+  volume, vacuum, shuffle, repeat, the playlist. The seek line is the
+  rail's top edge: click or drag it.
+
+While a signal plays, both fade 2.5 s after the pointer rests and come
+back on any motion; the pointer hides with them. They stay while the
+pointer is on them, while a drawer, menu or list is open, and while the
+scope is silent or paused (there is nothing to watch then).
+Settings → Window → *Controls: Always* keeps them up.
+
+Narrow windows keep what fits, on purpose. Under 900 px the readout
+chips leave the strip (Settings → Signal has them too) and the rail's
+volume, shuffle and repeat move to the right-click menu. Under 560 px,
+or under 420 px tall, the strip is LIVE, mode, mini and settings, and
+the rail is play, title and time.
+
+**Drawers** lie over the scope and leave the picture where it is:
+settings on the right, the playlist on the left (`L`, or the list
+button), the manual in the right drawer. Settings come in four
+sections, LOOK, SIGNAL, WINDOW and ENGINE; a row that doesn't apply
+isn't drawn. **`?`**, `H` or F1 shows the keys card. **Esc** closes
+what lies over the scope first, then leaves compose, fullscreen and the
+mini; in the plain window it quits.
 
 ## What to scope
 
-The combo at the toolbar's right edge picks the source, grouped:
+The source chip in the strip picks the source (so does the Source row,
+first in Settings → Signal), grouped:
 
 - **OUTPUTS** — everything playing on a sink (its monitor).
 - **APPLICATIONS** — one program's audio, captured natively by stream
@@ -14,12 +48,14 @@ The combo at the toolbar's right edge picks the source, grouped:
 
 Picking a source **starts scoping it immediately** — even from idle.
 If a file was playing, it pauses (press Space to take the beam back).
-The combo's text and checkmark always show **what actually feeds the
-beam**; when a silent source has been quiet past the sleep window the
+The chip always names **what actually feeds the beam**; when a silent source has been quiet past the sleep window the
 scope says `no signal · <source>` instead of leaving you a black
-mystery. **⏻ LIVE** toggles capture; off costs ~0% CPU.
+mystery. The **LIVE** lamp toggles capture; off costs ~0% CPU. With
+a track loaded, LIVE pauses it and scopes the source; play on the
+rail takes the beam back.
 
-**Mix several apps** ("Mix several apps…" at the bottom of the combo):
+**Mix several apps** ("Mix several apps…" at the bottom of the source
+list):
 tick running apps and every stream folds into one beam — solo the
 synth, keep the game, lose the call. Agents:
 `phosphor ctl target mix:app:one+app:two`.
@@ -46,15 +82,15 @@ Open a file (`O`, the folder button, drag-and-drop, or
 to the running window and focuses it). The folder becomes a playlist:
 **gapless** transitions, shuffle, repeat off/all/one, seek with a
 250 ms debounce, per-stream volume (cubic taper, % readout), embedded
-cover art in the transport, artist/title fading in on the scope.
+cover art in the rail, artist/title fading in on the scope.
 
 Space is play/pause — and it arbitrates the beam: resuming a track
 takes the beam back from capture; picking a capture source pauses the
 track. One source of truth, no double-feeds.
 
 **When the beam scopes another player** (Spotify, a browser tab…), the
-transport shows *that* player — title, artist, "via Spotify" — and the
-buttons **drive it** over MPRIS. On whole-output capture it links
+rail shows *that* player's title and artist (hover names the player)
+and its buttons **drive it** over MPRIS. On whole-output capture it links
 whoever is actually playing.
 
 **MPRIS both ways**: media keys drive Phosphor; other apps see stable
@@ -62,11 +98,11 @@ track ids, real Seeked signals, a writable Volume.
 
 **Track notifications**: a systemwide toast with the album art on
 every track change — your files (embedded art) and the scoped player
-(fetched art). Settings → Appearance → *Track notifications*.
+(fetched art). Settings → Window → *Notifications*.
 
 ## Eleven modes
 
-`M` or the toolbar combo: **XY (scope art)** · **XY · goniometer**
+The MODE chip: **XY (scope art)** · **XY · goniometer**
 (the 45° mid/side rotation — stereo width lives here) · **XY · swirl**
 (slow rotation) · **XY · dots** (unconnected samples) · **Waveform**
 (triggered) · **Ring** (oscillogram on a circle) · **Spectrum** ·
@@ -84,8 +120,10 @@ alone they drift. Depth dims the beam like far phosphor.
 - **Glow** — phosphor persistence, in %.
 - **Beam** — brightness budget, `×N`: higher keeps fast strokes
   visible (a faster beam is dimmer, like the real tube).
-- **Focus** (settings) — beam width in px.
-- Every readout is mono, draggable, and type-able (double-click).
+- **Focus** (Settings → Signal) — beam width in px.
+- Gain, Glow and Beam ride in the strip as chips and in
+  Settings → Signal as rows. Every readout is mono and draggable; a
+  click on a chip opens it for typing, Enter gives it back.
 
 ## Beam colors — the cycle
 
@@ -126,7 +164,7 @@ on earth can play. Esc leaves.
 A **`.phoskit`** is ~300 bytes of JSON: a chain of signal transforms —
 `rotate · midside · ringmod · wobble · matrix · chandelay` — applied
 live before every display mode. Drop one on the window to wear it.
-The **kit editor** (Settings → Signal kit) builds chains against the
+The **kit editor** (Settings → Signal → Kit) builds chains against the
 running beam; Save writes a postcard you can send. Three starters
 ship: `haunt`, `heartbeat`, `orbit`. Kits are validated on the way in
 — a broken kit toasts its error and never lands.
@@ -151,10 +189,11 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
   compositors with wlr-layer-shell (Sway, Hyprland, KDE, …) and
   Vulkan; elsewhere P says why it can't. On X11, P pins the window
   above instead.
-- **Glass** (settings) — the pane goes translucent: the beam draws
+- **Glass** (Settings → Look) — the pane goes translucent: the beam draws
   over whatever is behind the window. Tint per theme, 1% steps.
   Pairs dangerously well with mini.
-- **F11** — fullscreen: nothing but light, zero chrome.
+- **F11** — fullscreen: the same strip and rail, fading 2 s after the
+  pointer rests, so the transport is a nudge away. Esc leaves.
 
 ## Exports
 
@@ -175,8 +214,8 @@ segments/s, scope rate, renderer, resolution, dropped frames.
 frame past 2× the pacing period. `phosphor bench` runs the permanent
 regression gates.
 
-Settings → Performance: Max FPS (Monitor follows the panel — 165 Hz
-means 165), GPU quality (supersampling), CPU renderer resolution.
+Settings → Engine: Renderer, GPU quality (supersampling) or CPU
+resolution, Max FPS (Monitor follows the panel — 165 Hz means 165).
 
 ## Settings reference
 
@@ -189,7 +228,8 @@ color; `Custom` + RGB), `custom_beam_color_2`/`_3` +
 `scope_sample_rate` (up to 384 kHz
 reconstruction), `renderer` (`gl`/`cairo`), `max_fps` (0 = monitor,
 -1 = uncapped), `track_notifications`, `show_fps_detail`,
-`glass_tints` (per-style), `vacuum_enabled`, `kit_path`/`kit_enabled`.
+`glass_tints` (per-style), `vacuum_enabled`, `kit_path`/`kit_enabled`,
+`controls_autohide` (`false` = *Controls: Always*).
 
 ## Keys
 
@@ -203,11 +243,12 @@ reconstruction), `renderer` (`gl`/`cairo`), `max_fps` (0 = monitor,
 | S / C | snapshot / 10 s clip |
 | G | graticule |
 | F | fps → nerd HUD → off |
-| L | playlist panel |
+| L | playlist drawer |
 | P | float over everything (Wayland) · pin above (X11) |
 | ← / → | seek ±5 s · playlist step |
 | ↑ / ↓ | volume |
-| Esc | leave compose → fullscreen → mini |
+| ? / H / F1 | the keys card |
+| Esc | close the keys card or a drawer → leave compose → fullscreen → mini → quit |
 | Q | quit |
 
 (One or two others are for you to find.)
@@ -253,13 +294,13 @@ everywhere regardless. [applet/README.md](../applet/README.md).
   silent. Pick the output that's actually playing (or the app itself).
 - **GPU renderer unavailable** → install Vulkan drivers
   (`libvulkan1`/RADV/etc.); the CPU renderer works meanwhile
-  (Settings → Renderer).
+  (Settings → Engine → Renderer).
 - **No mp4 clips / no artUrl covers** → install `ffmpeg` / `curl`
   (Recommends in the deb).
 - **A vacuumed app lost its sound after a crash** → launch Phosphor
   once; the startup sweep restores every stray stream. That's the law.
 - **Media keys fight another player** → both own MPRIS; the desktop
-  routes keys to the most recent. Phosphor's transport drives the
+  routes keys to the most recent. Phosphor's rail drives the
   *scoped* player either way.
 
 ---

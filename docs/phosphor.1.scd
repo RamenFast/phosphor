@@ -117,10 +117,11 @@ agent.
 
 Space: capture on/off (play/pause while a track is loaded) · O: open
 file · D: compose (draw on the scope) · M: mini view · S: snapshot ·
-C: save the last 10 s as mp4 · P: float over everything (pin above on X11) · G: grid · L: playlist ·
+C: save the last 10 s as mp4 · P: float over everything (pin above on X11) · G: grid · L: playlist drawer ·
+?, H or F1: the keys card ·
 F: fps overlay, again for the nerd HUD (frame ms, gpu ms, p99,
-drops, segments/s) · F11: fullscreen scope · Escape: leave
-compose/fullscreen/mini, else quit · Q: quit. The mouse wheel over
+drops, segments/s) · F11: fullscreen scope · Escape: close the keys card or a drawer,
+else leave compose/fullscreen/mini, else quit · Q: quit. The mouse wheel over
 the scope is gain (pitch while composing; dolly in 3D modes).
 
 # FILES

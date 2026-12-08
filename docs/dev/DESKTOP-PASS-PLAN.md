@@ -199,3 +199,11 @@ Greenhouse module `35-phosphor`. Both are proven on a stage first.
   Ben's spec. Evidence in REPRO, "Item 7". His call whether the mini is an
   exception; if yes, the exemption belongs in the compositor, not in a rule
   and not in Phosphor.
+
+## Part G: the 4.9.0 cut (2026-12-08)
+
+- **Item 7 is answered.** Ben, 12-08 12:59, on the mini and the float alike: the frame helps while placing, is unneeded once set; show it while the window
+  is new, moving or resizing, a faint glow on hover, and let it fade when set. That is a rule for after 4.9.0. The mini's frame is drawn by our compositor,
+  so its part is compositor work; the float has no frame of its own and would paint one.
+- **Glass on `Rgb10a2Unorm` is still not compared with an 8-bit surface.** It moves to the HDR trial, which has to choose the main window's surface
+  format anyway: the desk's monitor reports HDR10 (PQ, BT.2020, about 400 nits) and the compositor runs it in SDR today.

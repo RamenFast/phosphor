@@ -902,3 +902,20 @@ The last window was the mini. The app accepted whatever size the compositor conf
 **Law:** `launch_size_fix`: within 1.5 s of launch, a square of exactly `mini_size` that is not the saved window size gets one request for the saved size.
 Nothing else is corrected: a user who saved the full window at that square keeps it. Position stays the compositor's (a Wayland client cannot place itself).
 **Checks:** stage, twice: quit from the mini, relaunch, window rect 1100x700. A pure test covers the square, other sizes, a saved square, a late event, and no launch time.
+
+## #34 · A snapshot at rest never answered (found 2026-12-08, fixed in 4.9.0, `675a0db`)
+
+**Symptom:** with no track and no capture, `ctl snapshot` timed out after 10 s with the PNG already on disk; the next call answered `export already running`,
+and the `saved …` toast never showed.
+**Cause:** with nothing playing the event loop sleeps. The export thread sent its result into a channel the loop reads only when it wakes, and nothing woke it.
+**Law:** a worker that hands the loop a result also sends the loop's proxy event. Snapshot, clip and postcard do.
+**Checks:** stage, three of three: `ctl snapshot` at rest answered with its path in 0.15 s and the toast showed. Not run: clip and postcard at rest;
+4.8.0 (the poll was unchanged since, so the bug is likely older).
+
+## #35 · `ctl target` did not record its pick (found 2026-12-08, fixed in 4.9.0, `a2c48de`)
+
+**Symptom:** pick a source with `ctl target`, open a track, press LIVE: the scope went back to the old source.
+**Cause:** only the strip's chip wrote `settings.target_id`. `ctl target` started the capture without recording it, and the next start from settings used the old pick.
+**Law:** the pick is recorded in the `TargetPicked` handler, one place for the chip and for ctl.
+**Checks:** stage: after a ctl pick, a track, a pause and LIVE, the source chip was pixel-identical to the one right after the pick
+(0 pixels differ; 841 against the default's chip). Not seen: a mix pick (`StartMix` is another path), the pick surviving a restart.

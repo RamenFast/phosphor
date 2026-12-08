@@ -1,5 +1,30 @@
 # Handoff — next session starts here
 
+## v4.9.0 CUT, not published (December 8, 2026 — the room around the picture)
+
+Branch `nexus/desktop-pass`, on top of 4.8.0 (`a628159`). Nothing is pushed, tagged `v4.9.0`, or released. A local .deb comes from `packaging/build-deb.sh`.
+The layout half of the desktop pass: `docs/dev/DESKTOP-PASS-DESIGN.md` items 22–34, then six fixes from looking at them (F1–F6).
+
+- **The picture is the whole window.** The strip on top (LIVE lamp, source chip, MODE chip, GAIN / GLOW / BEAM, snapshot, clip, float, mini, manual, settings)
+  and, while a track is loaded or a player is linked, the rail at the bottom (art, previous / play / next, title — artist, time, volume, vacuum, shuffle, repeat,
+  playlist; the seek line on its top edge) lie over it. Both fade 2.5 s after the pointer rests while a signal plays and return on motion; `Controls: Always` keeps them.
+- **Sizes.** Three classes by width (900 and up, 560–899, under 560; under 420 high counts as the smallest). What doesn't fit leaves on purpose.
+- **Fullscreen** wears the same chrome, fading after 2 s; the toast says `Esc leaves`.
+- **Drawers over the scope.** Settings on the right (320 px), the playlist on the left (280), the manual in the right drawer. Settings: four sections
+  (LOOK, SIGNAL with a Source row first, WINDOW, ENGINE) on one grid; rows that don't apply aren't drawn; the foot reads `PHOSPHOR 4.9.0 · MANUAL · KEYS ?`.
+- **Keys card** on `?`, `H`, F1. Esc closes what lies over the scope first, then compose → fullscreen → mini; in the plain window it still quits (Ben kept that, 12-08).
+- **Source list** grouped without `OUT ·` / `IN ·` prefixes, as wide as its longest name within the window, names elided in the middle.
+- **LIVE means live.** With a track loaded the lamp pauses it and scopes the source; play on the rail takes the beam back.
+- **Fixed.** A snapshot at rest hung its `ctl` reply (BUGLOG #34); `ctl target` forgot its pick (#35).
+
+Proven on a headless SwayFX stage only (2560x1440@165): `docs/dev/DESKTOP-PASS-REPRO.md`.
+**Not seen:** the strip and rail fill over a bright beam, Glass with the chrome, X11, scale 2, an external player's rail, chips dragged or scrolled,
+the cursor over the foot links, the hover on an elided source name, the drawers' scrollbars at 800 / 520 / 320 wide.
+
+**Next** (Ben's list, 12-08): a frame that shows while the mini or the float is being placed and fades once it is set (the mini's part is compositor work);
+a way to move the float; the grid as a fixed frame like the mobile app's; a beam-shaped shadow behind the float; a scoped player's cover art in the rail.
+Open: Glass on `Rgb10a2Unorm` against an 8-bit surface (PLAN, Part G).
+
 ## v4.8.0 CUT, not published (December 8, 2026 — the scope floats over a fullscreen game)
 
 Branch `nexus/desktop-pass`, on top of `ea8f1da` (the commit Ben's installed 4.7.4 was built from; local tag `v4.7.4-stable`).
