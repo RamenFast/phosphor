@@ -1433,6 +1433,8 @@ impl Shell {
                     self.menu = None;
                     self.is_fullscreen = !self.is_fullscreen;
                     if self.is_fullscreen {
+                        // design 3.2: entering says how to leave, once
+                        self.toast_now("Esc leaves");
                         // bank the real normal geometry NOW — if M
                         // enters mini from fullscreen, this (not the
                         // fullscreen dims) is what mini-leave restores
@@ -3711,7 +3713,9 @@ impl Shell {
         let egui_ctx = graphics.egui_ctx.clone();
         self.player.tick_overlay();
         self.text_focus_ids.clear(); // chrome re-registers each frame
-        let hide_chrome = self.is_mini || self.is_fullscreen;
+        // the mini has no strip or rail; fullscreen has them, revealed
+        // on motion (design 3.2, item 28)
+        let hide_chrome = self.is_mini;
         // client-area origin in GLOBAL coords — the menu popup spawns
         // at cursor + this (captured by the closure below)
         let full_output = egui_ctx.run(raw_input, |ctx| {
@@ -3722,13 +3726,12 @@ impl Shell {
             // the playlist opens EVERYWHERE (L) — floating window in
             // mini/fullscreen, docked panel otherwise
             self.ui_playlist_panel(ctx);
-            // dialogs float above chrome, hidden only in fullscreen
-            if !self.is_fullscreen {
-                self.ui_kit_editor(ctx);
-                self.ui_postcard_dialog(ctx);
-                self.ui_manual_window(ctx);
-                self.ui_mix_panel(ctx);
-            }
+            // dialogs float above chrome; fullscreen shows them too now
+            // that its strip can open them (item 28)
+            self.ui_kit_editor(ctx);
+            self.ui_postcard_dialog(ctx);
+            self.ui_manual_window(ctx);
+            self.ui_mix_panel(ctx);
             // the photosensitivity prompt outranks the fullscreen
             // hide: a safety question is never deferred
             self.ui_epilepsy_prompt(ctx);

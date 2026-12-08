@@ -195,6 +195,8 @@ pub(crate) fn chrome_fill(surface: Color32, glass_tint: Option<f32>) -> Color32 
 /// The chrome leaves the window this long after the pointer last moved
 /// (design 3.2).
 pub(crate) const HIDE_AFTER: f32 = 2.5;
+/// In fullscreen it leaves sooner (design 3.2, item 28).
+pub(crate) const FULLSCREEN_HIDE_AFTER: f32 = 2.0;
 /// It comes back in this long on any motion (design 3.2).
 pub(crate) const REVEAL_SECONDS: f32 = 0.12;
 /// The fade out, once it starts. The design names no length; this is
@@ -214,6 +216,8 @@ pub(crate) struct ChromeHold {
     /// a drawer, the menu, a popup or a dialog
     pub popup_open: bool,
     pub text_focus: bool,
+    /// fullscreen: the same rules on a 2 s delay (item 28)
+    pub fullscreen: bool,
 }
 
 impl ChromeHold {
@@ -221,12 +225,17 @@ impl ChromeHold {
         !self.autohide || !self.signal_live || self.over_chrome
             || self.popup_open || self.text_focus
     }
+
+    /// How long after the pointer's last motion the chrome leaves.
+    pub(crate) fn hide_after(&self) -> f32 {
+        if self.fullscreen { FULLSCREEN_HIDE_AFTER } else { HIDE_AFTER }
+    }
 }
 
 /// Whether the chrome should be up, `since_motion` seconds after the
 /// pointer last moved.
 pub(crate) fn chrome_wanted(since_motion: f32, hold: &ChromeHold) -> bool {
-    hold.holds() || since_motion < HIDE_AFTER
+    hold.holds() || since_motion < hold.hide_after()
 }
 
 /// The chrome's opacity one frame on: from `previous`, `dt` seconds
@@ -1310,7 +1319,7 @@ mod tests {
 
     fn live() -> ChromeHold {
         ChromeHold { autohide: true, signal_live: true, over_chrome: false,
-                     popup_open: false, text_focus: false }
+                     popup_open: false, text_focus: false, fullscreen: false }
     }
 
     /// The opacity after `frames` steps of `dt` seconds from `from`, the
@@ -1361,6 +1370,36 @@ mod tests {
         }
         // and nothing holding, long after the last motion, it is gone
         assert_eq!(run_fade(1.0, 60.0, &live(), 1.0 / 60.0, 30), 0.0);
+    }
+
+    /// Item 28 and design 3.2: fullscreen reveals the same chrome on
+    /// motion and lets it go after 2 s, not 2.5, with the same holds and
+    /// the same 120 ms return.
+    #[test]
+    fn fullscreen_lets_the_chrome_go_after_2_s() {
+        assert_eq!(FULLSCREEN_HIDE_AFTER, 2.0);
+        let full = ChromeHold { fullscreen: true, ..live() };
+        assert_eq!(full.hide_after(), 2.0);
+        assert_eq!(live().hide_after(), 2.5);
+        let dt = 0.01;
+        assert_eq!(run_fade(1.0, 0.0, &full, dt, 199), 1.0, "whole at 1.99 s");
+        let half = run_fade(1.0, 0.0, &full, dt, 215);
+        assert!((half - 0.5).abs() < 0.05, "half gone at 2.15 s: {half}");
+        assert_eq!(run_fade(1.0, 0.0, &full, dt, 235), 0.0, "gone by 2.35 s");
+        // the window's chrome is still whole at that moment
+        assert_eq!(run_fade(1.0, 0.0, &live(), dt, 235), 1.0);
+        // motion brings it back in 120 ms
+        assert_eq!(run_fade(0.0, 0.0, &full, dt, 13), 1.0);
+        assert!((run_fade(0.0, 0.0, &full, dt, 6) - 0.5).abs() < 1e-3);
+        // and what holds the window's chrome holds fullscreen's
+        for hold in [ChromeHold { over_chrome: true, ..full },
+                     ChromeHold { popup_open: true, ..full },
+                     ChromeHold { text_focus: true, ..full },
+                     ChromeHold { signal_live: false, ..full },
+                     ChromeHold { autohide: false, ..full }] {
+            assert_eq!(run_fade(1.0, 60.0, &hold, 1.0 / 60.0, 600), 1.0,
+                       "{hold:?}");
+        }
     }
 
     /// Design 3.2: `surface` at 0.92 with glass off; with glass on the

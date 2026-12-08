@@ -239,6 +239,7 @@ impl Shell {
             over_chrome,
             popup_open: self.chrome_popup_open(ctx),
             text_focus: editing,
+            fullscreen: self.is_fullscreen,
         };
         // a loop that slept hands back one long gap: the step is capped
         // so the fade still plays over frames
