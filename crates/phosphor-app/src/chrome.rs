@@ -125,8 +125,8 @@ impl Shell {
                 glow: self.settings.persistence,
                 beam: self.settings.beam_energy,
             },
-            float: self.settings.show_pin_button
-                .then_some((self.pin_is_on(), float_hover.as_str())),
+            // design 3.10: the float button is always in the strip
+            float: Some((self.pin_is_on(), float_hover.as_str())),
             manual_open: self.manual_open,
             settings_open: self.settings_panel_open,
         }, &mut text_ids);
@@ -262,6 +262,8 @@ impl Shell {
             can_undo: !self.appearance_undo.is_empty(),
             can_redo: !self.appearance_redo.is_empty(),
             kits: &kits,
+            effective_gain: self.effective_gain,
+            float_available: self.caps.has_layer_shell,
             out: Default::default(),
         };
         crate::drawer::settings_drawer(ctx, &mut view);

@@ -411,6 +411,8 @@ pub(crate) enum UiAction {
     PinToggle,
     FullscreenToggle,
     MiniSizePreset(i64),
+    /// The drawer changed the float's look; `moved`: its place too.
+    FloatTuning { moved: bool },
     /// Route/release the CAPTURED app through the vacuum (the second,
     /// ephemeral ⌀ — never saved; distinct from the file-vacuum).
     VacuumApp(bool),
@@ -1493,6 +1495,16 @@ impl Shell {
                             winit::dpi::PhysicalSize::new(
                                 self.settings.mini_size as u32,
                                 self.settings.mini_size as u32));
+                    }
+                }
+                UiAction::FloatTuning { moved } => {
+                    let place = self.float_place();
+                    if let Some(float) = self.float.as_mut() {
+                        if moved {
+                            float.set_place(place);
+                        }
+                        float.dirty = true;
+                        self.next_frame_due = Some(Instant::now());
                     }
                 }
                 UiAction::OpenKitEditor => {
