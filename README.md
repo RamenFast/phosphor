@@ -105,6 +105,10 @@ with the snapshot button:
   Phosphor, and when the beam scopes another player with no local
   track loaded, **Phosphor's transport drives that player** (a loaded
   track always keeps the deck — resuming takes the beam back).
+- **Float over a game** (4.8) — P hangs the scope above everything,
+  a fullscreen game included, and it never takes a click or the
+  focus (Wayland with wlr-layer-shell). `phosphor ctl float toggle`
+  binds it to any key.
 - **Tell you what's playing** — a systemwide notification with the album
   art on every track change (yours or the scoped player's). Toggleable.
 - **A real beam** — analytic Gaussian beam integral, linear-light

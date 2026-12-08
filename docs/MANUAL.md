@@ -137,12 +137,20 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
 
 ## Mini, glass, fullscreen
 
-- **M** — mini: a square, undecorated, always-on-top scope. Drag to
+- **M** — mini: a square, undecorated scope. Drag to
   move (edges snap to the work area), 8-zone edge/corner resize,
-  double-click or Esc restores. Right-click opens the full menu —
-  since 4.6 it's a real popup window that grows past the mini's
-  edges, plus Align and size presets. M in fullscreen goes straight
-  to the mini.
+  double-click or Esc restores. Right-click opens the menu: since
+  4.8 it is a sheet drawn inside the mini (no second window), with
+  Align and size presets. M in fullscreen goes straight to the
+  mini. On X11 the mini stays above other windows; a native
+  Wayland window cannot ask for that, which is what the float is for.
+- **P** — float (4.8): the scope alone on an overlay layer, above
+  everything, a fullscreen game included. It takes no clicks and no
+  focus, so the game under it keeps every key. P again (or the pin
+  button, or `phosphor ctl float off`) brings it back. Wayland
+  compositors with wlr-layer-shell (Sway, Hyprland, KDE, …) and
+  Vulkan; elsewhere P says why it can't. On X11, P pins the window
+  above instead.
 - **Glass** (settings) — the pane goes translucent: the beam draws
   over whatever is behind the window. Tint per theme, 1% steps.
   Pairs dangerously well with mini.
@@ -196,7 +204,7 @@ reconstruction), `renderer` (`gl`/`cairo`), `max_fps` (0 = monitor,
 | G | graticule |
 | F | fps → nerd HUD → off |
 | L | playlist panel |
-| P | pin above |
+| P | float over everything (Wayland) · pin above (X11) |
 | ← / → | seek ±5 s · playlist step |
 | ↑ / ↓ | volume |
 | Esc | leave compose → fullscreen → mini |

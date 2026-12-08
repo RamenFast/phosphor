@@ -65,11 +65,16 @@ installs and activates it.
 	(_$XDG_RUNTIME_DIR/phosphor/ctl.sock_, NDJSON). Verbs:
 	*play*, *pause*, *toggle*, *stop*, *next*, *previous*, *seek*,
 	*volume*, *mode*, *theme*, *ui*, *capture* *on*|*off*,
-	*target*, *open* _path_, *raise*, *snapshot*, *clip*, *quit*.
+	*target*, *open* _path_, *raise*, *float*, *snapshot*, *clip*,
+	*quit*.
 	*target mix:app:a+app:b* folds several app streams into one
 	beam. *open* loads a file into the player and focuses the
 	window; *raise* just focuses. *snapshot*/*clip* return the
-	written file path.
+	written file path. *float* *on*|*off*|*toggle* hangs the scope
+	over everything, a fullscreen game included, without taking
+	clicks or focus (Wayland compositors with wlr-layer-shell;
+	needs Vulkan). Bare *float* reports it; *corner*, *size*,
+	*opacity*, *inset*, *backing* and *strength* shape it.
 
 *tap*
 	Stream the live beam as NDJSON: a *hello* greeting, *frame*
@@ -112,7 +117,7 @@ agent.
 
 Space: capture on/off (play/pause while a track is loaded) · O: open
 file · D: compose (draw on the scope) · M: mini view · S: snapshot ·
-C: save the last 10 s as mp4 · P: pin above · G: grid · L: playlist ·
+C: save the last 10 s as mp4 · P: float over everything (pin above on X11) · G: grid · L: playlist ·
 F: fps overlay, again for the nerd HUD (frame ms, gpu ms, p99,
 drops, segments/s) · F11: fullscreen scope · Escape: leave
 compose/fullscreen/mini, else quit · Q: quit. The mouse wheel over
