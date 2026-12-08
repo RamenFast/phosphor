@@ -587,3 +587,28 @@ Found on the way: the manual's keys table gave ← / → as seek and ↑ / ↓ a
 (a628159) does that: the arrows orbit a 3D view, and ← / → step a focused slider (`rail.rs`); the keys card already said so. The table is fixed.
 
 Not done with the package: a look at it on Ben's desk, X11, scale 2, a real game under the float.
+
+## Placing the float by hand (2026-12-08 13:26-13:28 PST)
+
+Ben, 12-08: 「super+ctrl+o is "resize mode, mouse can grab it and move it anywhere, no snapping, free form」, and on the edge I raised (a game holding
+the pointer): 「When I open the Nexus drawer overlay, my mouse is free to move around and do stuff w/o interrupting the game/random clicks in there」.
+His drawer frees the pointer by taking the keyboard: swayfx-nexus `seat_set_focus_layer` → `seat_send_unfocus` → `sway_cursor_constrain(NULL)`
+deactivates the focused view's pointer constraint, and on the layer's unmap the previous view is focused again and its constraint comes back
+(`source/sway/input/seat.c`, read). `ctl float place` does the same with a sheet: a clear `phosphor-place` overlay layer over the whole output,
+keyboard exclusive, one 1x1 transparent buffer stretched by wp_viewporter, taking every click. The float keeps an empty input region.
+
+Seen on the stage (worktree build of this commit, headless SwayFX 2560x1440, a paused silent track):
+- `ctl float on` → `phosphor-float` 280x280 at 2256,96. `ctl float place on` → `placing: true`, and a `phosphor-place` layer 2560x1440 at 0,0 above it.
+- Pointer on the float: a white frame inside its edge, `drag · wheel to size · Esc` at the top, an open-hand cursor (looked at, `grim -c`).
+- Held at its centre (2396,236) and dragged in 20 steps to (1400,700): the float at 1260,560 while held and after release, as computed
+  (2256 − 996, 96 + 464); settled as `tr`, inset [1020,560], saved to settings.json.
+- Right edge held at 1535 and dragged 40 px: 320x320 at 1260,560 (left and top stayed); a `320 px` plate at its bottom right, a left-right
+  resize cursor, the frame at full light (looked at).
+- Wheel up two notches over it: 360x360 at 1240,540 (about its centre); settled as `br`, inset [960,540], size 360 in settings.json.
+- Esc ended placing (the sheet gone, `placing: false`); 1 s later the frame had faded and only the vignette was left (looked at).
+  Enter ends it too (placing still on after 1.5 s, off after Enter), and so do a click beside the float and a right click.
+- `float place` on a float that is off floats it and places it; `float off` while placing takes both layers down; a quit while placing left
+  no layer and no core (phosphor dumps 31 → 31). Focus after placing went back to the window that had it.
+
+Not seen: a game that holds the pointer (the release is read from the compositor's source, not tried), XWayland, scale 2, two outputs,
+the frame over a bright beam.

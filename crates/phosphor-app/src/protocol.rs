@@ -112,10 +112,13 @@ pub(crate) enum FloatOp {
     Inset(i64, i64),
     Backing(String),
     Strength(f64),
+    /// placing: the hand moves and sizes the float (on, off, toggle)
+    Place(String),
 }
 
 pub(crate) const FLOAT_CORNERS: [&str; 4] = ["tl", "tr", "bl", "br"];
 pub(crate) const FLOAT_BACKINGS: [&str; 3] = ["off", "vignette", "solid"];
+pub(crate) const FLOAT_PLACE: [&str; 3] = ["on", "off", "toggle"];
 
 impl FloatOp {
     /// The request if its value is one the float can take, else what is
@@ -144,6 +147,9 @@ impl FloatOp {
                 "float inset is two distances in pixels, each 0..4096",
                 "phosphor ctl float inset 24 96",
             )),
+            FloatOp::Place(set) if !FLOAT_PLACE.contains(&set.as_str()) => {
+                Some(("float place is on, off or toggle", "phosphor ctl float place toggle"))
+            }
             _ => None,
         };
         match bad {
@@ -164,6 +170,7 @@ impl FloatOp {
             FloatOp::Inset(x, y) => json!({ "inset": [x, y] }),
             FloatOp::Backing(name) => json!({ "backing": name }),
             FloatOp::Strength(value) => json!({ "strength": value }),
+            FloatOp::Place(set) => json!({ "place": set }),
         }
     }
 
@@ -172,7 +179,8 @@ impl FloatOp {
         let usage = || {
             WireError::new(
                 "float takes nothing (its state), on, off, toggle, or one of: corner tl|tr|bl|br, \
-                 size N, opacity N, inset X Y, backing off|vignette|solid, strength N",
+                 size N, opacity N, inset X Y, backing off|vignette|solid, strength N, \
+                 place [on|off|toggle]",
                 "phosphor ctl float toggle",
             )
         };
@@ -189,6 +197,8 @@ impl FloatOp {
             (Some("opacity"), 2) => FloatOp::Opacity(number(1).ok_or_else(usage)?),
             (Some("strength"), 2) => FloatOp::Strength(number(1).ok_or_else(usage)?),
             (Some("inset"), 3) => FloatOp::Inset(whole(1).ok_or_else(usage)?, whole(2).ok_or_else(usage)?),
+            (Some("place"), 1) => FloatOp::Place("toggle".to_string()),
+            (Some("place"), 2) => FloatOp::Place(rest[1].to_string()),
             _ => return Err(usage()),
         };
         op.checked()
@@ -212,9 +222,10 @@ impl FloatOp {
             ["opacity"] => FloatOp::Opacity(args["opacity"].as_f64().unwrap_or(-1.0)),
             ["strength"] => FloatOp::Strength(args["strength"].as_f64().unwrap_or(-1.0)),
             ["inset"] => FloatOp::Inset(args["inset"][0].as_i64().unwrap_or(-1), args["inset"][1].as_i64().unwrap_or(-1)),
+            ["place"] => FloatOp::Place(args["place"].as_str().unwrap_or_default().to_string()),
             _ => {
                 return Err(wrong(
-                    "float takes one of: set, corner, size, opacity, inset, backing, strength (or nothing, for its state)",
+                    "float takes one of: set, corner, size, opacity, inset, backing, strength, place (or nothing, for its state)",
                     "phosphor ctl float toggle",
                 ));
             }
@@ -287,6 +298,9 @@ impl CtlRequest {
         ("float", &["inset", "24", "96"]),
         ("float", &["backing", "solid"]),
         ("float", &["strength", "0.5"]),
+        ("float", &["place"]),
+        ("float", &["place", "on"]),
+        ("float", &["place", "off"]),
         ("open", &["/music/song.flac"]),
         ("quit", &[]),
     ];
@@ -584,6 +598,7 @@ mod tests {
             json!({"inset": [24]}),
             json!({"backing": "fog"}),
             json!({"set": "maybe"}),
+            json!({"place": "somewhere"}),
             json!({"size": 280, "corner": "tr"}),
             json!({"colour": "red"}),
         ] {

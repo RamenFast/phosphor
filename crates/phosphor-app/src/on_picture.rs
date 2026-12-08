@@ -364,6 +364,43 @@ pub(crate) fn stats(painter: &Painter, square: Rect, mode: StatsMode,
     }
 }
 
+/// The float's frame (Ben, 2026-12-08: the border helps line it up and is
+/// unneeded once it is set). It is lit while the float is placed, for a
+/// moment after it first goes up, and it fades once it is set.
+pub(crate) struct PlaceFrame {
+    /// 0..1: 0.6 at rest, 0.85 under the pointer, 1 while held
+    pub light: f32,
+    /// the side, written while the hand sizes the float
+    pub side: Option<u32>,
+    /// placing: one row at the top says how
+    pub hint: bool,
+}
+
+const PLACE_HINT: &str = "drag · wheel to size · Esc";
+
+/// 2 px of the picture's ink inside the square's edge, a plate with the
+/// side at the bottom right while it is sized, the hint at the top while
+/// the square is wide enough for it.
+pub(crate) fn place_frame(painter: &Painter, square: Rect, frame: &PlaceFrame) {
+    let light = frame.light.clamp(0.0, 1.0);
+    painter.rect_stroke(square, 0.0, egui::Stroke::new(2.0, ink(ON_SCRIM, light)),
+                        egui::StrokeKind::Inside);
+    let plate = |text: String, anchor: egui::Align2, at: egui::Pos2| {
+        let galley = painter.layout_no_wrap(text, FontId::monospace(DATA), ink(ON_SCRIM, light));
+        let rect = anchor.anchor_size(at, galley.size() + vec2(2.0 * PAD_X, 2.0 * PAD_Y));
+        painter.rect_filled(rect, 0.0, scrim(light));
+        painter.galley(rect.min + vec2(PAD_X, PAD_Y), galley, Color32::PLACEHOLDER);
+    };
+    if let Some(side) = frame.side {
+        plate(format!("{side} px"), egui::Align2::RIGHT_BOTTOM,
+              square.right_bottom() - vec2(EDGE, EDGE));
+    }
+    if frame.hint && !narrow(square.width()) {
+        plate(PLACE_HINT.to_string(), egui::Align2::CENTER_TOP,
+              square.center_top() + vec2(0.0, EDGE));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -98,6 +98,16 @@ fn float_cadence(max_fps: i64, own_hz: Option<f64>, monitor_hz: f64) -> f64 {
     }
 }
 
+/// A float request the float cannot carry out: the plain reason, and what
+/// the float needs.
+fn float_refusal(why: &str) -> serde_json::Value {
+    serde_json::json!({
+        "status": "error", "verb": "float",
+        "error": why,
+        "fix": "float needs a Wayland compositor with layer-shell (sway, Hyprland, KDE) and the Vulkan renderer; `phosphor ctl float` reads its state",
+    })
+}
+
 /// The float's own egui: a context, and a renderer for the overlay's
 /// format. It draws the track line and the stats over the beam.
 struct FloatUi {
@@ -2788,21 +2798,31 @@ impl Shell {
                     FloatOp::Off => false,
                     _ => self.float.is_none(),
                 };
-                let outcome = match self.graphics.take() {
-                    Some(mut graphics) => {
-                        let outcome = self.set_float(on, &mut graphics);
-                        self.graphics = Some(graphics);
-                        outcome
-                    }
-                    None => Err("Float is not ready yet: the window \
-                                 has not opened.".to_string()),
+                if let Err(why) = self.float_power(on) {
+                    return float_refusal(&why);
+                }
+            }
+            FloatOp::Place(set) => {
+                changed = false;
+                let on = match set.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => !self.float.as_ref().is_some_and(|float| float.placing()),
                 };
-                if let Err(why) = outcome {
-                    return json!({
-                        "status": "error", "verb": "float",
-                        "error": why,
-                        "fix": "float needs a Wayland compositor with layer-shell (sway, Hyprland, KDE) and the Vulkan renderer; `phosphor ctl float` reads its state",
-                    });
+                // placing a float that is off floats it first
+                if on && self.float.is_none()
+                    && let Err(why) = self.float_power(true)
+                {
+                    return float_refusal(&why);
+                }
+                if let Some(float) = self.float.as_mut() {
+                    if let Err(why) = float.set_placing(on) {
+                        return float_refusal(&why);
+                    }
+                    geom_log!("float: placing {}, {:?}", if on { "on" } else { "off" }, float.place());
+                }
+                if !on {
+                    self.keep_float_place();
                 }
             }
             FloatOp::Corner(name) => {
@@ -2842,6 +2862,7 @@ impl Shell {
         let tidy = |value: f32| (f64::from(value) * 1000.0).round() / 1000.0;
         json!({"status": "ok", "verb": "float", "result": {
             "on": self.float.is_some(),
+            "placing": self.float.as_ref().is_some_and(|float| float.placing()),
             "corner": place.corner.name(),
             "inset": [place.inset_x, place.inset_y],
             "size": place.size,
@@ -2849,6 +2870,29 @@ impl Shell {
             "backing": self.settings.float_backing,
             "strength": tidy(self.settings.float_backing_strength),
         }})
+    }
+
+    /// Float on or off from a request, with the graphics in hand.
+    fn float_power(&mut self, on: bool) -> Result<bool, String> {
+        match self.graphics.take() {
+            Some(mut graphics) => {
+                let outcome = self.set_float(on, &mut graphics);
+                self.graphics = Some(graphics);
+                outcome
+            }
+            None => Err("Float is not ready yet: the window has not opened.".to_string()),
+        }
+    }
+
+    /// The float's place as the hand left it, into the settings and saved,
+    /// so the float comes back where it was put.
+    fn keep_float_place(&mut self) {
+        let Some(place) = self.float.as_ref().map(|float| float.place()) else { return };
+        self.settings.float_corner = place.corner.name().to_string();
+        self.settings.float_inset_x = i64::from(place.inset_x);
+        self.settings.float_inset_y = i64::from(place.inset_y);
+        self.settings.float_size = i64::from(place.size);
+        self.settings.save(&default_path()).ok();
     }
 
     /// Float on or off. Ok(is it on now), or the plain reason it cannot be.
@@ -2899,6 +2943,12 @@ impl Shell {
         let float_scale = float.scale() as f32;
         // a track line fading in or out needs frames in silence too
         let line = self.player.overlay_visible();
+        // and so does the frame while it is lit
+        let now = Instant::now();
+        let light = float.frame_light(now);
+        if light > 0.0 {
+            float.dirty = true;
+        }
         if (advancing || float.dirty || line.is_some())
             && let Some((frame, width, height)) =
                 float.acquire(&graphics.device)
@@ -2947,10 +2997,16 @@ impl Shell {
             }
             let mode = crate::on_picture::stats_mode(
                 self.settings.show_fps, self.settings.show_fps_detail);
-            if line.is_some() || mode.is_some() {
+            let place_frame = (light > 0.0).then(|| crate::on_picture::PlaceFrame {
+                light,
+                side: float.sizing(now),
+                hint: float.placing(),
+            });
+            if line.is_some() || mode.is_some() || place_frame.is_some() {
                 self.float_text(
                     graphics, &mut encoder, &view, (width, height),
-                    float_scale, float.format(), line.as_ref(), mode);
+                    float_scale, float.format(), line.as_ref(), mode,
+                    place_frame.as_ref());
             }
             graphics.queue.submit([encoder.finish()]);
             frame.present();
@@ -2967,7 +3023,8 @@ impl Shell {
                   view: &wgpu::TextureView, size: (u32, u32), scale: f32,
                   format: wgpu::TextureFormat,
                   line: Option<&(String, Option<String>, f32)>,
-                  mode: Option<crate::on_picture::StatsMode>) {
+                  mode: Option<crate::on_picture::StatsMode>,
+                  frame: Option<&crate::on_picture::PlaceFrame>) {
         let opacity = self.settings.float_opacity.clamp(0.1, 1.0);
         let stats = crate::on_picture::Stats {
             fps: self.last_fps,
@@ -3047,6 +3104,9 @@ impl Shell {
                 crate::on_picture::stats(
                     &painter, square, mode, &stats, opacity);
             }
+            if let Some(frame) = frame {
+                crate::on_picture::place_frame(&painter, square, frame);
+            }
         });
         let clipped = ui.ctx.tessellate(
             output.shapes, output.pixels_per_point);
@@ -3090,7 +3150,13 @@ impl Shell {
     fn float_tick(&mut self) {
         self.float_last_tick = Some(Instant::now());
         let keep_going = self.redraw();
-        if keep_going && self.render_loop_active {
+        // a lit frame (placing, first moments, the fade) paces on in silence
+        let lit = self.float.as_ref()
+            .is_some_and(|float| float.frame_light(Instant::now()) > 0.0);
+        if lit {
+            self.render_loop_active = true;
+        }
+        if (keep_going || lit) && self.render_loop_active {
             let period = Duration::from_secs_f64(1.0 / self.float_hz());
             let now = Instant::now();
             let due = match self.next_frame_anchor {
@@ -4244,6 +4310,19 @@ impl ApplicationHandler<()> for Shell {
             geom_log!("float: closed by the compositor");
             self.float = None;
             self.chrome_dirty = true;
+        }
+        // the hand on the placing sheet: move the float, and keep where a
+        // gesture left it
+        let pumped = self.float.as_mut().map(|float| {
+            let pumped = float.pump();
+            if pumped.done {
+                let _ = float.set_placing(false);
+                geom_log!("float: placed, {:?}", float.place());
+            }
+            pumped
+        });
+        if pumped.is_some_and(|pumped| pumped.settled || pumped.done) {
+            self.keep_float_place();
         }
         if let Some(float) = self.float.as_mut() {
             // a configure, or a ctl request: answer on the deadline path,
