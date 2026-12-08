@@ -55,3 +55,8 @@ egui-phosphor = "0.11"
 # caps.rs: one registry roundtrip to learn whether the compositor offers
 # wlr-layer-shell. Already in the lock tree through winit.
 wayland-client = "0.31"
+# overlay.rs (float): the layer-shell surface over a fullscreen game. Pinned to
+# the versions winit 0.30 already locks; client_system gives the raw pointers
+# the wgpu surface is made from.
+smithay-client-toolkit = { version = "=0.19.2", default-features = false }
+wayland-backend = { version = "0.3", features = ["client_system"] }

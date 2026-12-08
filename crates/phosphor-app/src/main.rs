@@ -31,6 +31,7 @@ mod kit;
 mod mpris;
 mod mpris_client;
 mod notify;
+mod overlay;
 mod player;
 mod protocol;
 mod raster_worker;

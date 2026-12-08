@@ -124,7 +124,7 @@ pub fn parse_args(arguments: &[String]) -> ShellArgs {
     args
 }
 
-fn select_surface_format(
+pub(crate) fn select_surface_format(
     formats: &[wgpu::TextureFormat],
     device_features: wgpu::Features,
 ) -> wgpu::TextureFormat {
@@ -433,6 +433,10 @@ pub struct Shell {
     /// what this session's window system lets the app do; decided when
     /// the main window is created (caps.rs)
     pub(crate) caps: crate::caps::Caps,
+    /// the scope on a layer-shell OVERLAY surface, over a fullscreen game
+    pub(crate) float: Option<crate::overlay::Overlay>,
+    /// wakes this loop from the float's dispatch thread
+    float_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     pub(crate) scope_rect: egui::Rect,
     pub(crate) actions: Vec<UiAction>,
     pub(crate) target_cache: Vec<phosphor_audio::CaptureTarget>,
@@ -682,6 +686,8 @@ impl Shell {
             renderer_choice,
             graphics: None,
             caps: crate::caps::Caps::NONE,
+            float: None,
+            float_wake: None,
             scope_rect: egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
             actions: Vec::new(),
@@ -1271,7 +1277,17 @@ impl Shell {
                     }
                 }
                 UiAction::PinToggle => {
-                    if let Some(why) = self.caps.pin_refusal() {
+                    if self.caps.has_layer_shell {
+                        // a Wayland window cannot raise itself; the float
+                        // is the thing that really sits above a game
+                        let on = self.float.is_none();
+                        match self.set_float(on, graphics) {
+                            Ok(true) => self.toast_now(
+                                "Floating over games. P brings it back."),
+                            Ok(false) => self.toast_now("Float off."),
+                            Err(why) => self.toast_now(why),
+                        }
+                    } else if let Some(why) = self.caps.pin_refusal() {
                         self.toast_now(why);
                     } else {
                         self.settings.pinned = !self.settings.pinned;
@@ -2654,10 +2670,177 @@ impl Shell {
         window[((filled as f32 * 0.99) as usize).min(filled - 1)]
     }
 
+    /// This tick's beam segments for a `trace_w` x `trace_h` picture, with
+    /// everything that rides on them (graticule gain, counters, the tap).
+    fn scope_segments(&mut self, graphics: &mut Graphics, samples: &[f32],
+                      trace_w: u32, trace_h: u32) -> Vec<[f32; 5]> {
+        // the graticule tracks gain (volts/div); re-derive it only
+        // on real movement so auto-gain's per-frame glides and the
+        // wheel's small steps stay free (v3: 2% threshold)
+        let live_gain = if self.settings.auto_gain {
+            self.effective_gain
+        } else {
+            self.settings.gain
+        };
+        if (live_gain - self.grid_gain).abs()
+            > self.grid_gain.abs() * 0.02
+        {
+            self.grid_gain = live_gain;
+            let fraction =
+                phosphor_beam::grid_spacing_fraction(live_gain);
+            if let Some(gpu) = graphics.scope_gpu.as_mut() {
+                gpu.grid_spacing_fraction = fraction;
+            }
+            // CPU path: the next RasterJob carries it (grid_gain)
+        }
+        let mut segments: Vec<[f32; 5]> = if self.compose_drawing {
+            // the stroke in progress previews directly as
+            // segments (the audio was already drained this tick)
+            self.compose_preview_segments(
+                trace_w as f32, trace_h as f32)
+        } else {
+            self.computer.compute(
+                samples, trace_w as f32, trace_h as f32)
+                .to_vec()
+        };
+        // the visitor swims OVER whatever the audio draws
+        if let Some(started) = self.visitor_started {
+            segments.extend(crate::exports::visitor_segments(
+                started.elapsed().as_secs_f64(),
+                trace_w as f32, trace_h as f32));
+        }
+        self.last_segment_count = segments.len();
+        self.segments_window += segments.len();
+        // ---- tap: broadcast a cheap frame observation to any
+        // `phosphor tap` subscribers (skip everything when none) ----
+        if let Some(control) = &self.control {
+            let mut taps = control.shared.taps.lock().unwrap();
+            if !taps.is_empty() {
+                let peak = samples
+                    .iter()
+                    .fold(0.0f32, |peak, s| peak.max(s.abs()));
+                let ts_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let event = crate::control::build_frame_event(
+                    &segments, self.computer.mode.name(), peak,
+                    trace_w as f32, trace_h as f32, ts_ms);
+                // prune subscribers whose pipe has closed
+                taps.retain(|sender| sender
+                    .send(crate::control::TapEvent::Frame(event.clone()))
+                    .is_ok());
+            }
+        }
+        segments
+    }
+
+    /// Float on or off. Ok(is it on now), or the plain reason it cannot be.
+    fn set_float(&mut self, on: bool, graphics: &mut Graphics)
+                 -> Result<bool, String> {
+        if !on {
+            if self.float.take().is_some() {
+                geom_log!("float: off");
+            }
+            // the beam comes back to the main window: a few live frames
+            // put the energy buffer back at its size
+            self.quiet_frame_count = 0;
+            self.render_loop_active = true;
+            self.chrome_dirty = true;
+            graphics.window.request_redraw();
+            return Ok(false);
+        }
+        if self.float.is_some() {
+            return Ok(true);
+        }
+        if graphics.scope_gpu.is_none() {
+            return Err("Float needs the GPU renderer, and this session \
+                        is drawing on the CPU.".into());
+        }
+        let Some(proxy) = self.float_wake.clone() else {
+            return Err("Float is not ready yet: the event loop has not \
+                        started.".into());
+        };
+        let overlay = crate::overlay::Overlay::open(
+            &graphics.instance, &graphics.adapter,
+            graphics.device.features(), graphics.config.present_mode,
+            crate::overlay::Place::default(),
+            Box::new(move || { let _ = proxy.send_event(()); }))?;
+        geom_log!("float: on, {:?}, format {:?}, present {:?}",
+                  overlay.place(), overlay.format(), overlay.present_mode());
+        self.float = Some(overlay);
+        self.chrome_dirty = true;
+        self.render_loop_active = true;
+        self.next_frame_due = Some(Instant::now());
+        Ok(true)
+    }
+
+    /// Draw the beam on the float. The same renderer as the main window,
+    /// sized to the float; nothing but the beam is drawn yet.
+    fn float_frame(&mut self, graphics: &mut Graphics, samples: &[f32],
+                   advancing: bool) {
+        let Some(mut float) = self.float.take() else { return };
+        if (advancing || float.dirty)
+            && let Some((frame, width, height)) =
+                float.acquire(&graphics.device)
+        {
+            float.dirty = false;
+            let segments = if advancing {
+                self.scope_segments(graphics, samples, width, height)
+            } else {
+                Vec::new()
+            };
+            let theme = self.current_theme();
+            let view = frame.texture.create_view(&Default::default());
+            let mut encoder = graphics.device.create_command_encoder(
+                &Default::default());
+            if let Some(gpu) = graphics.scope_gpu.as_mut() {
+                if let Err(error) = gpu.resize(width, height) {
+                    eprintln!("phosphor: float resize: {error}");
+                }
+                if advancing {
+                    gpu.advance(&segments);
+                }
+                // clear backing for now: only the beam's own light is
+                // opaque. The vignette comes with the float's look.
+                gpu.scope_alpha = 0.0;
+                gpu.theme = theme;
+                gpu.composite_into(
+                    &mut encoder, &view,
+                    (0.0, 0.0, width as f32, height as f32),
+                    Some(wgpu::Color::TRANSPARENT));
+            }
+            graphics.queue.submit([encoder.finish()]);
+            frame.present();
+        }
+        self.float = Some(float);
+    }
+
+    /// One tick driven by the deadline itself. A main window covered by a
+    /// fullscreen game gets no frame callbacks, and winit holds
+    /// RedrawRequested until one comes: the float cannot wait on that.
+    fn float_tick(&mut self) {
+        let keep_going = self.redraw();
+        if keep_going && self.render_loop_active {
+            let cap = self.cap_hz();
+            let period = Duration::from_secs_f64(
+                1.0 / if cap > 0.0 { cap } else { 60.0 });
+            let now = Instant::now();
+            let due = match self.next_frame_anchor {
+                Some(anchor) if anchor + period > now => anchor + period,
+                _ => now, // fell behind: re-anchor
+            };
+            self.next_frame_anchor = Some(due);
+            self.next_frame_due = Some(due);
+        }
+    }
+
     pub(crate) fn wake_render_loop(&mut self) {
         self.quiet_frame_count = 0;
         self.fade_out_frames_remaining = FADE_OUT_FRAMES;
-        self.next_frame_due = None;
+        // float is paced by the deadline alone (a covered main window gets
+        // no RedrawRequested), so the deadline has to exist
+        self.next_frame_due = self.float.as_ref().map(|_| Instant::now());
         if !self.render_loop_active {
             self.render_loop_active = true;
         }
@@ -3011,7 +3194,14 @@ impl Shell {
             return false;
         };
         let work_started = Instant::now();
-        let keep_going = self.frame(&mut graphics, &samples, advancing);
+        let floating = self.float.is_some();
+        if floating {
+            self.float_frame(&mut graphics, &samples, advancing);
+        }
+        // while floating the beam is drawn on the overlay; the main window
+        // only repaints its chrome
+        let keep_going = self.frame(
+            &mut graphics, &samples, advancing && !floating);
         if advancing {
             let work_ms = work_started.elapsed().as_secs_f32() * 1e3;
             self.last_work_ms = work_ms;
@@ -3119,65 +3309,9 @@ impl Shell {
             (scope_width, scope_height)
         };
         if advancing {
-            // the graticule tracks gain (volts/div); re-derive it only
-            // on real movement so auto-gain's per-frame glides and the
-            // wheel's small steps stay free (v3: 2% threshold)
-            let live_gain = if self.settings.auto_gain {
-                self.effective_gain
-            } else {
-                self.settings.gain
-            };
-            if (live_gain - self.grid_gain).abs()
-                > self.grid_gain.abs() * 0.02
-            {
-                self.grid_gain = live_gain;
-                let fraction =
-                    phosphor_beam::grid_spacing_fraction(live_gain);
-                if let Some(gpu) = graphics.scope_gpu.as_mut() {
-                    gpu.grid_spacing_fraction = fraction;
-                }
-                // CPU path: the next RasterJob carries it (grid_gain)
-            }
-            let mut segments: Vec<[f32; 5]> = if self.compose_drawing {
-                // the stroke in progress previews directly as
-                // segments (the audio was already drained this tick)
-                self.compose_preview_segments(
-                    trace_w as f32, trace_h as f32)
-            } else {
-                self.computer.compute(
-                    samples, trace_w as f32, trace_h as f32)
-                    .to_vec()
-            };
-            // the visitor swims OVER whatever the audio draws
-            if let Some(started) = self.visitor_started {
-                segments.extend(crate::exports::visitor_segments(
-                    started.elapsed().as_secs_f64(),
-                    trace_w as f32, trace_h as f32));
-            }
+            let segments = self.scope_segments(
+                graphics, samples, trace_w, trace_h);
             let segments = &segments[..];
-            self.last_segment_count = segments.len();
-            self.segments_window += segments.len();
-            // ---- tap: broadcast a cheap frame observation to any
-            // `phosphor tap` subscribers (skip everything when none) ----
-            if let Some(control) = &self.control {
-                let mut taps = control.shared.taps.lock().unwrap();
-                if !taps.is_empty() {
-                    let peak = samples
-                        .iter()
-                        .fold(0.0f32, |peak, s| peak.max(s.abs()));
-                    let ts_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0);
-                    let event = crate::control::build_frame_event(
-                        segments, self.computer.mode.name(), peak,
-                        trace_w as f32, trace_h as f32, ts_ms);
-                    // prune subscribers whose pipe has closed
-                    taps.retain(|sender| sender
-                        .send(crate::control::TapEvent::Frame(event.clone()))
-                        .is_ok());
-                }
-            }
             if let Some(gpu) = graphics.scope_gpu.as_mut() {
                 if let Err(error) = gpu.resize(scope_width, scope_height) {
                     eprintln!("phosphor: scope resize: {error}");
@@ -3352,6 +3486,14 @@ impl Shell {
                 .frame(egui::Frame::NONE);
             central.show(ctx, |ui| {
                 scope_rect_out = ui.max_rect();
+                if self.float.is_some() {
+                    ui.painter().text(
+                        scope_rect_out.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Floating over games  ·  P brings it back",
+                        egui::FontId::proportional(14.0),
+                        ui.visuals().weak_text_color());
+                }
                 let scope_response = ui.interact(
                     scope_rect_out, ui.id().with("scope"),
                     egui::Sense::click_and_drag());
@@ -3668,7 +3810,9 @@ impl Shell {
             b: (theme.background_color[2] as f64).powf(2.2) * glass_alpha,
             a: glass_alpha,
         };
-        if let Some(gpu) = graphics.scope_gpu.as_mut() {
+        if self.float.is_none()
+            && let Some(gpu) = graphics.scope_gpu.as_mut()
+        {
             gpu.scope_alpha = glass_alpha as f32;
             gpu.theme = theme; // the cycle's per-frame color (v4.1)
             // clamp to the ACQUIRED surface: on a shrink (mini) the
@@ -3693,7 +3837,9 @@ impl Shell {
             &graphics.device, &graphics.queue, &mut encoder,
             &clipped, &screen);
         {
-            let load = if graphics.scope_gpu.is_some() {
+            let load = if graphics.scope_gpu.is_some()
+                && self.float.is_none()
+            {
                 wgpu::LoadOp::Load
             } else if glass_alpha < 1.0 && cpu_texture_id.is_some() {
                 // CPU glass: the frame texture carries the pane's
@@ -3756,6 +3902,18 @@ impl ApplicationHandler<()> for Shell {
     /// redraw so the next tick drains it (mirrors wake_render_loop's
     /// window poke, without disturbing the quiet-law counters).
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        if self.float.as_ref().is_some_and(|float| float.closed()) {
+            geom_log!("float: closed by the compositor");
+            self.float = None;
+            self.chrome_dirty = true;
+        }
+        if let Some(float) = self.float.as_mut() {
+            // a configure, or a ctl request: answer on the deadline path,
+            // which does not wait for the main window's frame callback
+            float.dirty = true;
+            self.chrome_dirty = true;
+            self.next_frame_due = Some(Instant::now());
+        }
         if let Some(graphics) = &self.graphics {
             graphics.window.request_redraw();
         }
@@ -4429,7 +4587,14 @@ impl ApplicationHandler<()> for Shell {
         {
             if Instant::now() >= due {
                 self.next_frame_due = None;
-                if let Some(graphics) = &self.graphics {
+                if self.float.is_some() {
+                    self.float_tick();
+                    if self.quit_requested {
+                        self.settings.save(&default_path()).ok();
+                        self.float = None;
+                        event_loop.exit();
+                    }
+                } else if let Some(graphics) = &self.graphics {
                     graphics.window.request_redraw();
                 }
                 event_loop.set_control_flow(ControlFlow::Poll);
@@ -4559,13 +4724,17 @@ pub fn run(arguments: &[String]) -> i32 {
         }
     };
     shell.control = crate::control::spawn(event_loop.create_proxy());
-    match event_loop.run_app(&mut shell) {
+    shell.float_wake = Some(event_loop.create_proxy());
+    let code = match event_loop.run_app(&mut shell) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("phosphor: {error}");
             4
         }
-    }
+    };
+    // the float's surface and its thread go before the device does
+    shell.float = None;
+    code
 }
 
 #[cfg(test)]

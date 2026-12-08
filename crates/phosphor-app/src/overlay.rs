@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Float: the scope on a `wlr-layer-shell` OVERLAY surface.
+//!
+//! Sway draws a fullscreen window above every floating one, and a Wayland app
+//! cannot raise itself. Only a layer surface on the OVERLAY layer sits above a
+//! fullscreen game. This module owns that surface.
+//!
+//! Shape (proven in `spikes/overlay-layer`):
+//! - its OWN `wl_display` connection, so winit's connection is never touched;
+//! - one thread that only dispatches that connection's events (configure,
+//!   closed) and wakes the shell;
+//! - the wgpu surface is made from the raw Wayland handles on the SHARED
+//!   instance, and the shell's own thread draws and presents to it;
+//! - the input region is empty and keyboard interactivity is none: the surface
+//!   never takes a click or a key, the game keeps both.
+//!
+//! Never Fifo: two surfaces presenting with Fifo on one queue stalled each
+//! other in the spike. Mailbox, else Immediate, else float is refused.
+
+use std::ptr::NonNull;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use smithay_client_toolkit::{
+    compositor::{CompositorHandler, CompositorState, Region},
+    delegate_compositor, delegate_layer, delegate_output, delegate_registry,
+    output::{OutputHandler, OutputState},
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    shell::{
+        WaylandSurface,
+        wlr_layer::{
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
+        },
+    },
+};
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    globals::registry_queue_init,
+    protocol::{wl_callback, wl_output, wl_surface},
+};
+use winit::raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    #[allow(dead_code)] // `ctl float` uses it: the next commit
+    pub(crate) fn parse(name: &str) -> Option<Corner> {
+        match name {
+            "tl" => Some(Corner::TopLeft),
+            "tr" => Some(Corner::TopRight),
+            "bl" => Some(Corner::BottomLeft),
+            "br" => Some(Corner::BottomRight),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)] // `ctl float` uses it: the next commit
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Corner::TopLeft => "tl",
+            Corner::TopRight => "tr",
+            Corner::BottomLeft => "bl",
+            Corner::BottomRight => "br",
+        }
+    }
+}
+
+/// Where the float sits: a corner, an inset from each of that corner's two
+/// edges, and the side of the square. Logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub corner: Corner,
+    pub inset_x: u32,
+    pub inset_y: u32,
+    pub size: u32,
+}
+
+impl Default for Place {
+    /// Top-right, 24 in from the side and 96 down: clear of the top bar in the
+    /// Arc Raiders lobby at 1440p (a lobby measurement, not an in-raid one).
+    fn default() -> Self {
+        Place { corner: Corner::TopRight, inset_x: 24, inset_y: 96, size: 280 }
+    }
+}
+
+impl Place {
+    /// Layer-shell margins as (top, right, bottom, left).
+    pub(crate) const fn margins(self) -> (i32, i32, i32, i32) {
+        let (x, y) = (self.inset_x as i32, self.inset_y as i32);
+        match self.corner {
+            Corner::TopLeft => (y, 0, 0, x),
+            Corner::TopRight => (y, x, 0, 0),
+            Corner::BottomLeft => (0, 0, y, x),
+            Corner::BottomRight => (0, x, y, 0),
+        }
+    }
+
+    fn anchor(self) -> Anchor {
+        match self.corner {
+            Corner::TopLeft => Anchor::TOP | Anchor::LEFT,
+            Corner::TopRight => Anchor::TOP | Anchor::RIGHT,
+            Corner::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
+            Corner::BottomRight => Anchor::BOTTOM | Anchor::RIGHT,
+        }
+    }
+}
+
+/// What the dispatch thread tells the shell.
+#[derive(Default)]
+struct Signals {
+    configured: AtomicBool,
+    width: AtomicU32,
+    height: AtomicU32,
+    closed: AtomicBool,
+    quit: AtomicBool,
+}
+
+/// The dispatch thread's state: it answers the protocol and raises signals.
+struct Wire {
+    registry_state: RegistryState,
+    output_state: OutputState,
+    signals: Arc<Signals>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+/// User data of the `wl_display.sync` that unblocks the thread at teardown.
+struct Wake;
+
+pub(crate) struct Overlay {
+    // field order is not the teardown order: Drop spells that out
+    surface: Option<wgpu::Surface<'static>>,
+    config: wgpu::SurfaceConfiguration,
+    applied: (u32, u32),
+    layer: Option<LayerSurface>,
+    connection: Connection,
+    queue_handle: QueueHandle<Wire>,
+    signals: Arc<Signals>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    place: Place,
+    /// the surface needs a frame even if the beam is asleep (first map, a new
+    /// size, a move)
+    pub dirty: bool,
+}
+
+impl Overlay {
+    /// Map the float. Every refusal is a sentence a person can act on.
+    /// `wake` is called from the dispatch thread when the shell should look.
+    pub(crate) fn open(
+        instance: &wgpu::Instance,
+        adapter: &wgpu::Adapter,
+        device_features: wgpu::Features,
+        main_present_mode: wgpu::PresentMode,
+        place: Place,
+        wake: Box<dyn Fn() + Send>,
+    ) -> Result<Overlay, String> {
+        if main_present_mode == wgpu::PresentMode::Fifo {
+            return Err("Float is off here: the main window can only present with Fifo, \
+                        and two surfaces on one queue would stall each other."
+                .into());
+        }
+        let connection = Connection::connect_to_env()
+            .map_err(|_| "Float needs a Wayland session.".to_string())?;
+        let (globals, mut queue) = registry_queue_init::<Wire>(&connection)
+            .map_err(|error| format!("Float could not read the compositor's globals: {error}"))?;
+        let queue_handle = queue.handle();
+        let compositor = CompositorState::bind(&globals, &queue_handle)
+            .map_err(|error| format!("Float could not bind wl_compositor: {error}"))?;
+        let layer_shell = LayerShell::bind(&globals, &queue_handle).map_err(|_| {
+            "This compositor does not offer wlr-layer-shell, so nothing of ours can sit \
+             over a fullscreen window here."
+                .to_string()
+        })?;
+
+        let wl_surface = compositor.create_surface(&queue_handle);
+        let layer = layer_shell.create_layer_surface(
+            &queue_handle,
+            wl_surface,
+            Layer::Overlay,
+            Some("phosphor-float"),
+            None,
+        );
+        apply_place(&layer, place);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        // an EMPTY input region: every pointer event falls through to the game
+        let region = Region::new(&compositor)
+            .map_err(|error| format!("Float could not make its input region: {error}"))?;
+        layer.wl_surface().set_input_region(Some(region.wl_region()));
+        drop(region); // copied into pending state by the request
+        layer.commit();
+
+        let display = NonNull::new(connection.backend().display_ptr() as *mut std::ffi::c_void)
+            .ok_or("Float: the Wayland display pointer is null.")?;
+        let window = NonNull::new(layer.wl_surface().id().as_ptr() as *mut std::ffi::c_void)
+            .ok_or("Float: the Wayland surface pointer is null.")?;
+        // SAFETY: both pointers stay valid for as long as the wgpu surface
+        // lives. `connection` and `layer` are owned by the same Overlay, and
+        // Drop releases the wgpu surface before either of them.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display)),
+                raw_window_handle: RawWindowHandle::Wayland(WaylandWindowHandle::new(window)),
+            })
+        }
+        .map_err(|error| format!("Float could not make its GPU surface: {error}"))?;
+        if !adapter.is_surface_supported(&surface) {
+            return Err("Float is off here: this GPU adapter cannot present to the overlay \
+                        surface."
+                .into());
+        }
+        let capabilities = surface.get_capabilities(adapter);
+        let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
+            .into_iter()
+            .find(|mode| capabilities.present_modes.contains(mode))
+            .ok_or(
+                "Float is off here: the overlay surface offers only Fifo, which would \
+                 stall the main window's frames.",
+            )?;
+        if !capabilities.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
+            return Err("Float is off here: the overlay surface has no premultiplied alpha, \
+                        so it would be an opaque square over the game."
+                .into());
+        }
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: crate::shell::select_surface_format(&capabilities.formats, device_features),
+            width: place.size.max(1),
+            height: place.size.max(1),
+            present_mode,
+            alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+
+        let signals = Arc::new(Signals::default());
+        let mut wire = Wire {
+            registry_state: RegistryState::new(&globals),
+            output_state: OutputState::new(&globals, &queue_handle),
+            signals: signals.clone(),
+            wake,
+        };
+        let thread = std::thread::Builder::new()
+            .name("phosphor-float".into())
+            .spawn(move || {
+                while !wire.signals.quit.load(Ordering::Acquire) {
+                    if queue.blocking_dispatch(&mut wire).is_err() {
+                        // the connection died under us: same as closed
+                        wire.signals.closed.store(true, Ordering::Release);
+                        (wire.wake)();
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| format!("Float could not start its thread: {error}"))?;
+
+        Ok(Overlay {
+            surface: Some(surface),
+            config,
+            applied: (0, 0),
+            layer: Some(layer),
+            connection,
+            queue_handle,
+            signals,
+            thread: Some(thread),
+            place,
+            dirty: true,
+        })
+    }
+
+    /// The compositor took the surface away (output gone, session ending).
+    pub(crate) fn closed(&self) -> bool {
+        self.signals.closed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn place(&self) -> Place {
+        self.place
+    }
+
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
+    pub(crate) fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
+
+    #[allow(dead_code)] // `ctl float` uses it: the next commit
+    pub(crate) fn set_place(&mut self, place: Place) {
+        self.place = place;
+        if let Some(layer) = &self.layer {
+            apply_place(layer, place);
+            layer.commit();
+            let _ = self.connection.flush();
+        }
+        self.dirty = true;
+    }
+
+    /// The next frame to draw into, with its size in pixels. None until the
+    /// compositor has configured the surface, or when a frame is not to be had
+    /// right now (the surface is then reconfigured for the next try).
+    pub(crate) fn acquire(&mut self, device: &wgpu::Device) -> Option<(wgpu::SurfaceTexture, u32, u32)> {
+        if !self.signals.configured.load(Ordering::Acquire) {
+            return None;
+        }
+        // a configure of 0 means "your choice": the size we asked for
+        let pick = |given: u32| if given == 0 { self.place.size.max(1) } else { given };
+        let size = (
+            pick(self.signals.width.load(Ordering::Acquire)),
+            pick(self.signals.height.load(Ordering::Acquire)),
+        );
+        let surface = self.surface.as_ref()?;
+        if size != self.applied {
+            self.config.width = size.0;
+            self.config.height = size.1;
+            surface.configure(device, &self.config);
+            self.applied = size;
+        }
+        match surface.get_current_texture() {
+            Ok(frame) => Some((frame, size.0, size.1)),
+            Err(_) => {
+                surface.configure(device, &self.config);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        // 1. the wgpu surface, before the wl_surface it was made from
+        drop(self.surface.take());
+        // 2. the layer surface: unmaps the float
+        drop(self.layer.take());
+        // 3. the thread: raise quit, then make the compositor send one event
+        //    so its blocking dispatch returns and sees the flag
+        self.signals.quit.store(true, Ordering::Release);
+        let _ = self.connection.display().sync(&self.queue_handle, Wake);
+        let _ = self.connection.flush();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn apply_place(layer: &LayerSurface, place: Place) {
+    let (top, right, bottom, left) = place.margins();
+    layer.set_anchor(place.anchor());
+    layer.set_margin(top, right, bottom, left);
+    layer.set_size(place.size.max(1), place.size.max(1));
+}
+
+impl Dispatch<wl_callback::WlCallback, Wake> for Wire {
+    fn event(
+        _: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &Wake,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl CompositorHandler for Wire {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+}
+
+impl OutputHandler for Wire {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl LayerShellHandler for Wire {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        self.signals.closed.store(true, Ordering::Release);
+        (self.wake)();
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _serial: u32,
+    ) {
+        // sctk has already acked; the shell's next present carries the commit
+        self.signals.width.store(configure.new_size.0, Ordering::Release);
+        self.signals.height.store(configure.new_size.1, Ordering::Release);
+        self.signals.configured.store(true, Ordering::Release);
+        (self.wake)();
+    }
+}
+
+delegate_compositor!(Wire);
+delegate_output!(Wire);
+delegate_layer!(Wire);
+delegate_registry!(Wire);
+
+impl ProvidesRegistryState for Wire {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corner_names_round_trip() {
+        for corner in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
+            assert_eq!(Corner::parse(corner.name()), Some(corner));
+        }
+        assert_eq!(Corner::parse("middle"), None);
+    }
+
+    #[test]
+    fn margins_push_away_from_the_anchored_edges_only() {
+        let place = |corner| Place { corner, inset_x: 24, inset_y: 96, size: 280 };
+        // (top, right, bottom, left)
+        assert_eq!(place(Corner::TopRight).margins(), (96, 24, 0, 0));
+        assert_eq!(place(Corner::TopLeft).margins(), (96, 0, 0, 24));
+        assert_eq!(place(Corner::BottomRight).margins(), (0, 24, 96, 0));
+        assert_eq!(place(Corner::BottomLeft).margins(), (0, 0, 96, 24));
+    }
+
+    #[test]
+    fn the_default_place_is_the_design_default() {
+        assert_eq!(
+            Place::default(),
+            Place { corner: Corner::TopRight, inset_x: 24, inset_y: 96, size: 280 }
+        );
+    }
+}
