@@ -403,7 +403,7 @@ impl Shell {
         self.text_focus_ids = text_ids;
     }
 
-    fn apply_rail_event(&mut self, event: crate::controls::RailEvent) {
+    pub(crate) fn apply_rail_event(&mut self, event: crate::controls::RailEvent) {
         use crate::controls::RailEvent;
         match event {
             RailEvent::Previous => self.actions.push(UiAction::PlayerPrevious),

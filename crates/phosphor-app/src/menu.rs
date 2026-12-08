@@ -530,6 +530,84 @@ impl Shell {
                             look.ink);
     }
 
+    /// The local deck's controls the rail has no room for at this width
+    /// (design 3.1, item 27): volume, shuffle and repeat under 900, the
+    /// vacuum and the playlist too under 560. They act as the rail's
+    /// own do, and leave the card open so the change is seen.
+    fn menu_deck(&mut self, ui: &mut egui::Ui, look: &Look) {
+        use crate::controls::{DeckControl, RailEvent, SizeClass};
+        if self.player.playing.is_none() {
+            return;
+        }
+        let class = SizeClass::of(self.scope_rect.width(),
+                                  ui.ctx().content_rect().height());
+        let moved = |control: DeckControl| control.in_menu(class);
+        if moved(DeckControl::Volume) {
+            self.menu_volume(ui, look);
+        }
+        if moved(DeckControl::Vacuum)
+            && menu_row(ui, look, "Vacuum",
+                        Slot::Toggle(self.settings.vacuum_enabled, ""), false)
+                .clicked()
+        {
+            self.apply_rail_event(RailEvent::Vacuum);
+        }
+        if moved(DeckControl::Shuffle)
+            && menu_row(ui, look, "Shuffle",
+                        Slot::Toggle(self.settings.shuffle, ""), false)
+                .clicked()
+        {
+            self.apply_rail_event(RailEvent::Shuffle);
+        }
+        if moved(DeckControl::Repeat) {
+            const REPEATS: [&str; 3] = ["off", "all", "one"];
+            let current = REPEATS.iter()
+                .position(|mode| *mode == self.settings.repeat_mode);
+            if let Some(choice) = segmented(
+                ui, look, "Repeat", &["Off", "All", "One"], current)
+                && current != Some(choice)
+            {
+                self.settings.repeat_mode = REPEATS[choice].to_string();
+                self.actions.push(UiAction::SaveSettings);
+                self.actions.push(UiAction::GaplessRequeue);
+            }
+        }
+        if moved(DeckControl::List)
+            && menu_row(ui, look, "Playlist",
+                        Slot::Toggle(self.player.panel_open, "L"), false)
+                .clicked()
+        {
+            self.apply_rail_event(RailEvent::List);
+        }
+    }
+
+    /// A row with the rail's volume chip at its right end.
+    fn menu_volume(&mut self, ui: &mut egui::Ui, look: &Look) {
+        use crate::controls::{chip, RailEvent, CHIP_WIDTH, CONTROL, VOLUME};
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), look.pitch), Sense::hover());
+        let mid = rect.center().y;
+        let at = Rect::from_center_size(
+            pos2(rect.right() - PAD - CHIP_WIDTH / 2.0, mid),
+            vec2(CHIP_WIDTH, CONTROL));
+        let mut field = ui.new_child(egui::UiBuilder::new()
+            .id_salt("menu-volume").max_rect(at)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let palette = self.active_palette;
+        let mut volume = self.settings.playback_volume as f64;
+        let output = chip(&mut field, &palette, &VOLUME, &mut volume);
+        if output.changed {
+            self.apply_rail_event(RailEvent::Volume(volume as f32));
+        }
+        self.text_focus_ids.extend(output.editing);
+        let left = rect.left() + PAD;
+        let galley = fit(ui.painter(), "Track volume",
+                         FontId::proportional(14.0), look.ink,
+                         at.left() - 8.0 - left);
+        ui.painter().galley(pos2(left, mid - galley.size().y / 2.0), galley,
+                            look.ink);
+    }
+
     fn mode_label(&self) -> &'static str {
         DISPLAY_MODES.iter()
             .find(|(id, _)| *id == self.settings.display_mode)
@@ -563,6 +641,7 @@ impl Shell {
     fn menu_full(&mut self, ui: &mut egui::Ui, look: &Look) -> Outcome {
         let mut out = Outcome::default();
         self.menu_header(ui, look);
+        self.menu_deck(ui, look);
         rule(ui, look);
         let mode = self.mode_label();
         if menu_row(ui, look, "Mode", Slot::Page(mode), false).clicked() {

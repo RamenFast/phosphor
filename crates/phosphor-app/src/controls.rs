@@ -39,12 +39,83 @@ const ART: f32 = 28.0;
 const GLYPH: f32 = 16.0;
 const LAMP: f32 = 6.0;
 const CHIP_PAD: f32 = 6.0;
-/// The mode chip's width, and the source chip's range: it takes what
-/// the strip has left between these (size classes are item 27). The
-/// mode chip holds its longest name whole (`Ring · oscillogram`; at
-/// 168 the default mode read `Ring · oscil…`, seen on the stage).
+/// The mode chip's widest, and the source chip's range in the widest
+/// class. The mode chip holds its longest name whole at its widest
+/// (`Ring · oscillogram`; at 168 the default mode read `Ring ·
+/// oscil…`, seen on the stage) and takes what the strip has left up
+/// to it, eliding the name, never clipped (item 27).
 const MODE_WIDTH: f32 = 224.0;
 const SOURCE_WIDTH: std::ops::RangeInclusive<f32> = 120.0..=220.0;
+/// The source chip in the middle class (design 3.1).
+const SOURCE_MIDDLE: f32 = 140.0;
+/// Under this the mode chip would show little but its label and arrow:
+/// it is dropped instead (only a strip squeezed by docked panels gets
+/// there).
+const MODE_MIN: f32 = 96.0;
+
+/// The size classes of design 3.1, by the width of the bar the strip or
+/// the rail lies in (the window's, less any docked panel); a window
+/// under 420 high counts as the smallest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeClass {
+    /// under 560: the strip keeps LIVE, mode, mini and settings; the
+    /// rail play, title and time
+    Narrow,
+    /// 560 to 899: the readout chips leave the strip and the source
+    /// chip is 140; volume, shuffle and repeat leave the rail for the
+    /// menu
+    Middle,
+    /// 900 and up: everything
+    Wide,
+}
+
+impl SizeClass {
+    pub(crate) fn of(width: f32, window_height: f32) -> SizeClass {
+        if width < 560.0 || window_height < 420.0 {
+            SizeClass::Narrow
+        } else if width < 900.0 {
+            SizeClass::Middle
+        } else {
+            SizeClass::Wide
+        }
+    }
+
+    /// The class of the bar `ui` fills.
+    fn of_bar(ui: &Ui) -> SizeClass {
+        SizeClass::of(ui.max_rect().width(), ui.ctx().content_rect().height())
+    }
+}
+
+/// The local deck's controls at the rail's right end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeckControl {
+    Volume,
+    Vacuum,
+    Shuffle,
+    Repeat,
+    List,
+}
+
+impl DeckControl {
+    #[cfg(test)]
+    const ALL: [DeckControl; 5] = [DeckControl::Volume, DeckControl::Vacuum,
+        DeckControl::Shuffle, DeckControl::Repeat, DeckControl::List];
+
+    /// Whether the rail has room for it in `class` (design 3.1); what it
+    /// has not, the menu carries (`in_menu`).
+    pub(crate) fn on_rail(self, class: SizeClass) -> bool {
+        match class {
+            SizeClass::Wide => true,
+            SizeClass::Middle => matches!(self, DeckControl::Vacuum
+                                                | DeckControl::List),
+            SizeClass::Narrow => false,
+        }
+    }
+
+    pub(crate) fn in_menu(self, class: SizeClass) -> bool {
+        !self.on_rail(class)
+    }
+}
 
 /// Label style (design 3.3): mono 11, caps, +0.6 px letter spacing.
 fn label_format(color: Color32) -> TextFormat {
@@ -597,14 +668,17 @@ pub(crate) enum StripEvent {
 
 /// The strip (design 3.1): LIVE, the source chip, the mode chip, the
 /// three readout chips, a gap, then snapshot, clip, float, mini, help
-/// and settings as icon buttons. The icon buttons are laid first from
-/// the right, so a narrow window cuts the readouts, never settings.
+/// and settings as icon buttons, as the size class allows (item 27).
+/// The icon buttons are laid first from the right; the source chip
+/// takes its width, and the mode chip what is left, up to its widest.
 /// `ui` is the strip's whole bar.
 pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
                     text_ids: &mut std::collections::HashSet<Id>)
                     -> Vec<StripEvent> {
     let mut events = Vec::new();
     let bar = ui.max_rect();
+    let class = SizeClass::of_bar(ui);
+    let full = class != SizeClass::Narrow;
     ui.painter().hline(bar.x_range(), bar.bottom() - 0.5,
                        Stroke::new(1.0, palette.line));
     let row = row_rect(bar);
@@ -616,13 +690,16 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
                        "Settings").clicked() {
             events.push(StripEvent::Settings);
         }
-        if icon_button(ui, palette, icon::BOOK_OPEN, model.manual_open,
-                       "Manual").clicked() {
+        if full && icon_button(ui, palette, icon::BOOK_OPEN, model.manual_open,
+                               "Manual").clicked() {
             events.push(StripEvent::Help);
         }
         if icon_button(ui, palette, icon::PICTURE_IN_PICTURE, false,
                        "Mini (M)").clicked() {
             events.push(StripEvent::Mini);
+        }
+        if !full {
+            return;
         }
         if let Some((on, hover)) = model.float
             && icon_button(ui, palette, icon::PUSH_PIN, on, hover).clicked()
@@ -651,9 +728,56 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
         events.push(StripEvent::Live);
     }
     left.add_space(GROUP_GAP - ITEM_GAP);
-    let source_width = (left.available_width() - 3.0 * GROUP_GAP - MODE_WIDTH
-        - 3.0 * CHIP_WIDTH - 2.0 * ITEM_GAP)
-        .clamp(*SOURCE_WIDTH.start(), *SOURCE_WIDTH.end());
+    // the widths: the readouts (and the gap before them) only in the
+    // widest class, the source chip by class, the mode chip what is left
+    let readouts = class == SizeClass::Wide;
+    let readout_width = 3.0 * CHIP_WIDTH + 2.0 * ITEM_GAP + GROUP_GAP;
+    let mut room = (left.available_width()
+        - if readouts { readout_width } else { 0.0 }).floor();
+    let source_width = match class {
+        SizeClass::Narrow => None,
+        SizeClass::Middle => Some(SOURCE_MIDDLE),
+        SizeClass::Wide => Some((room - GROUP_GAP - MODE_WIDTH)
+            .clamp(*SOURCE_WIDTH.start(), *SOURCE_WIDTH.end())),
+    };
+    if let Some(source_width) = source_width {
+        source_chip(&mut left, palette, model, source_width, &mut events);
+        left.add_space(GROUP_GAP - ITEM_GAP);
+        room -= source_width + GROUP_GAP;
+    }
+    let mode_width = room.min(MODE_WIDTH);
+    if mode_width >= MODE_MIN {
+        let mut mode = label_job("Mode", palette.ink_2);
+        let mode_label = crate::chrome::DISPLAY_MODES.iter()
+            .find(|(id, _)| *id == model.mode)
+            .map(|(_, label)| *label)
+            .unwrap_or("XY (scope art)");
+        mode.append(mode_label, 8.0, TextFormat {
+            font_id: data_font(), color: palette.ink,
+            valign: Align::Center, ..Default::default()
+        });
+        combo_chip(&mut left, palette, "mode", mode_width, mode,
+                   "The ways to see sound — XY scope art, waveforms, \
+                    spectra, true 3D", |ui| {
+            for (id, label) in crate::chrome::DISPLAY_MODES {
+                if ui.selectable_label(model.mode == id, label).clicked() {
+                    events.push(StripEvent::Mode(id));
+                }
+            }
+        });
+    }
+    if readouts {
+        left.add_space(GROUP_GAP - ITEM_GAP);
+        events.extend(readout_chips(&mut left, palette, &model.readouts,
+                                    text_ids)
+            .into_iter().map(StripEvent::Readout));
+    }
+    events
+}
+
+/// The source chip: the kind's icon, then the source's name.
+fn source_chip(ui: &mut Ui, palette: &Palette, model: &StripModel,
+               width: f32, events: &mut Vec<StripEvent>) {
     let mut source = LayoutJob::default();
     source.append(model.source_glyph, 0.0, TextFormat {
         font_id: FontId::proportional(14.0), color: palette.ink_2,
@@ -663,7 +787,7 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
         font_id: data_font(), color: palette.ink,
         valign: Align::Center, ..Default::default()
     });
-    combo_chip(&mut left, palette, "target", source_width, source,
+    combo_chip(ui, palette, "target", width, source,
                model.source_hover, |ui| {
         // grouped: OUT (whole outputs) · APP (one program) · IN
         // (microphones) — a flat list made the three kinds blur
@@ -705,29 +829,6 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
             events.push(StripEvent::Rescan);
         }
     });
-    left.add_space(GROUP_GAP - ITEM_GAP);
-    let mut mode = label_job("Mode", palette.ink_2);
-    let mode_label = crate::chrome::DISPLAY_MODES.iter()
-        .find(|(id, _)| *id == model.mode)
-        .map(|(_, label)| *label)
-        .unwrap_or("XY (scope art)");
-    mode.append(mode_label, 8.0, TextFormat {
-        font_id: data_font(), color: palette.ink,
-        valign: Align::Center, ..Default::default()
-    });
-    combo_chip(&mut left, palette, "mode", MODE_WIDTH, mode,
-               "The ways to see sound — XY scope art, waveforms, spectra, \
-                true 3D", |ui| {
-        for (id, label) in crate::chrome::DISPLAY_MODES {
-            if ui.selectable_label(model.mode == id, label).clicked() {
-                events.push(StripEvent::Mode(id));
-            }
-        }
-    });
-    left.add_space(GROUP_GAP - ITEM_GAP);
-    events.extend(readout_chips(&mut left, palette, &model.readouts, text_ids)
-        .into_iter().map(StripEvent::Readout));
-    events
 }
 
 /// The track volume chip on the rail.
@@ -786,13 +887,17 @@ pub(crate) enum RailEvent {
 
 /// The rail (design 3.1): art 28, previous / play / next, `title —
 /// artist` elided, time, volume chip, vacuum, shuffle, repeat, list;
-/// the seek bar a hairline on its top edge across the full width.
-/// `ui` is the rail's whole bar.
+/// the seek bar a hairline on its top edge across the full width. A
+/// narrower size class keeps fewer (item 27): the middle one gives
+/// volume, shuffle and repeat to the menu; the narrowest keeps play,
+/// the title and the time. `ui` is the rail's whole bar.
 pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
                    model: &RailModel, text_ids: &mut std::collections::HashSet<Id>)
                    -> Vec<RailEvent> {
     let mut events = Vec::new();
     let bar = ui.max_rect();
+    let class = SizeClass::of_bar(ui);
+    let full = class != SizeClass::Narrow;
     let row = row_rect(bar);
     let local = model.local.as_ref();
 
@@ -801,8 +906,11 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
         .max_rect(row).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
         let Some(deck) = local else { return };
-        if icon_button(ui, palette, icon::LIST, deck.list_open,
-                       "Playlist (L)").clicked() {
+        let shows = |control: DeckControl| control.on_rail(class);
+        if shows(DeckControl::List)
+            && icon_button(ui, palette, icon::LIST, deck.list_open,
+                           "Playlist (L)").clicked()
+        {
             events.push(RailEvent::List);
         }
         let repeat = match deck.repeat.as_str() {
@@ -810,29 +918,36 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
             "one" => icon::REPEAT_ONCE,
             _ => icon::ARROW_RIGHT,
         };
-        if icon_button(ui, palette, repeat, deck.repeat != "off",
-                       "Repeat: off → all → one").clicked() {
+        if shows(DeckControl::Repeat)
+            && icon_button(ui, palette, repeat, deck.repeat != "off",
+                           "Repeat: off → all → one").clicked()
+        {
             events.push(RailEvent::Repeat);
         }
-        if icon_button(ui, palette, icon::SHUFFLE, deck.shuffle,
-                       "Shuffle").clicked() {
+        if shows(DeckControl::Shuffle)
+            && icon_button(ui, palette, icon::SHUFFLE, deck.shuffle,
+                           "Shuffle").clicked()
+        {
             events.push(RailEvent::Shuffle);
         }
-        if lamp_toggle(ui, palette, beam, glyph_job(icon::PROHIBIT),
-            deck.vacuum,
-            "Vacuum — light only: the track plays full-tilt into the \
-             void,\nnothing reaches the speakers, the beam sees \
-             everything.\n(Sound can't cross a vacuum; a CRT is a \
-             vacuum tube.)").clicked()
+        if shows(DeckControl::Vacuum)
+            && lamp_toggle(ui, palette, beam, glyph_job(icon::PROHIBIT),
+                deck.vacuum,
+                "Vacuum — light only: the track plays full-tilt into the \
+                 void,\nnothing reaches the speakers, the beam sees \
+                 everything.\n(Sound can't cross a vacuum; a CRT is a \
+                 vacuum tube.)").clicked()
         {
             events.push(RailEvent::Vacuum);
         }
-        let mut volume = deck.volume as f64;
-        let output = chip(ui, palette, &VOLUME, &mut volume);
-        if output.changed {
-            events.push(RailEvent::Volume(volume as f32));
+        if shows(DeckControl::Volume) {
+            let mut volume = deck.volume as f64;
+            let output = chip(ui, palette, &VOLUME, &mut volume);
+            if output.changed {
+                events.push(RailEvent::Volume(volume as f32));
+            }
+            text_ids.extend(output.editing);
         }
-        text_ids.extend(output.editing);
         if let Some((shown, duration)) = deck.seek {
             ui.add_space(GROUP_GAP - ITEM_GAP);
             ui.label(egui::RichText::new(time_text(shown, duration))
@@ -846,7 +961,7 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
         .max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
     left.set_clip_rect(left_rect.intersect(ui.clip_rect()));
     left.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
-    if let Some(art) = model.art {
+    if let Some(art) = model.art.filter(|_| full) {
         let rect = left.add(egui::Image::new(
             egui::load::SizedTexture::new(art, vec2(ART, ART)))).rect;
         left.painter().rect_stroke(rect, 0.0,
@@ -859,14 +974,16 @@ pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
         } else {
             ("Previous track", "Next track")
         };
-        if icon_button(ui, palette, icon::SKIP_BACK, false, back).clicked() {
+        if full && icon_button(ui, palette, icon::SKIP_BACK, false, back)
+            .clicked()
+        {
             events.push(RailEvent::Previous);
         }
         let play = if model.playing { icon::PAUSE } else { icon::PLAY };
         if icon_button(ui, palette, play, false, model.play_hover).clicked() {
             events.push(RailEvent::PlayPause);
         }
-        if icon_button(ui, palette, icon::SKIP_FORWARD, false, forward)
+        if full && icon_button(ui, palette, icon::SKIP_FORWARD, false, forward)
             .clicked()
         {
             events.push(RailEvent::Next);
@@ -1309,7 +1426,12 @@ mod tests {
         let long = "galore ".repeat(40);
         let targets = targets();
         let deck = local_model(&long);
-        for width in [480.0, 640.0, 980.0, 1600.0] {
+        // (width, controls on the row, 28x28 of them, volume chips) by
+        // class: play alone; previous, play, next, vacuum, list; all
+        for (width, on_row, squares, chips) in [(480.0, 1, 1, 0),
+                                                (640.0, 5, 4, 0),
+                                                (980.0, 8, 6, 1),
+                                                (1600.0, 8, 6, 1)] {
             let shown = settled(&ctx, input(width, 640.0), 1.0,
                                 &strip_model(&targets), Some(&deck));
             let rail_rect = shown.rail.expect("the rail is up");
@@ -1322,10 +1444,8 @@ mod tests {
             assert_eq!(seek[0].rect.width(), width, "seek spans the window");
             let row: Vec<_> = shown.rail_controls.iter()
                 .filter(|w| w.rect.height() >= CONTROL).collect();
-            // previous, play, next, vacuum, volume, shuffle, repeat,
-            // list (the title may be elided but is a label, not a
-            // control)
-            assert_eq!(row.len(), 8, "rail controls at {width}");
+            // (the title may be elided but is a label, not a control)
+            assert_eq!(row.len(), on_row, "rail controls at {width}");
             for widget in &row {
                 assert_eq!(widget.rect.height(), CONTROL);
                 assert_eq!(widget.rect.top(),
@@ -1333,14 +1453,16 @@ mod tests {
                            "one top edge at {width}: {:?}", widget.rect);
                 assert!(widget.rect.right() <= width - INSET + 0.01);
             }
-            let squares = row.iter()
-                .filter(|w| w.rect.width() == CONTROL).count();
-            assert_eq!(squares, 6, "six 28x28 icon buttons");
-            assert_eq!(row.iter()
-                .filter(|w| w.rect.width() == CHIP_WIDTH).count(), 1,
-                "the volume chip is 84 wide");
+            assert_eq!(row.iter().filter(|w| w.rect.width() == CONTROL)
+                .count(), squares, "28x28 icon buttons at {width}");
+            assert_eq!(row.iter().filter(|w| w.rect.width() == CHIP_WIDTH)
+                .count(), chips, "the 84 px volume chip at {width}");
             assert_eq!(rail_rect.height(), RAIL_HEIGHT);
             assert_eq!(rail_rect.bottom(), 640.0);
+            // the time is painted in every class
+            assert!(painted_text(&shown.output).iter()
+                .any(|text| text.text.contains("1:23 / 4:56")),
+                "the time at {width}");
         }
     }
 
@@ -1371,7 +1493,11 @@ mod tests {
                 .filter(|c| (c.rect.width() - w).abs() < 0.01).count();
             assert_eq!(width_of(CONTROL), 6, "28x28 icon buttons");
             assert_eq!(width_of(CHIP_WIDTH), 3, "84 px readout chips");
-            assert_eq!(width_of(MODE_WIDTH), 1, "the mode chip");
+            // at 900 the source chip is at its narrowest and the mode
+            // chip gives the last pixels; from 980 it is at its widest
+            if width >= 980.0 {
+                assert_eq!(width_of(MODE_WIDTH), 1, "the mode chip");
+            }
             let mut sorted = controls.clone();
             sorted.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
             for pair in sorted.windows(2) {
@@ -1379,27 +1505,177 @@ mod tests {
                         "overlap at {width}: {:?}", pair);
             }
             assert_eq!(shown.strip.map(|rect| rect.height()), Some(STRIP_HEIGHT));
-            // at 900 the BEAM chip's value is cut 2 px by the left
-            // group's clip: the size classes (item 27) end that
-            if width > 900.0 {
-                assert_nothing_cut(&shown, &format!("{width}"));
+            assert_nothing_cut(&shown, &format!("{width}"));
+        }
+    }
+
+    /// The strip at its most crowded: the longest mode name, a long
+    /// source, every button.
+    fn crowded_strip(targets: &[(String, String)]) -> StripModel<'_> {
+        StripModel {
+            source_glyph: icon::SPEAKER_HIGH,
+            source: "Built-in Audio Analog Stereo",
+            mode: "ring",
+            ..strip_model(targets)
+        }
+    }
+
+    /// Two controls share no pixel (touching edges are fine).
+    fn overlap(a: Rect, b: Rect) -> bool {
+        let both = a.intersect(b);
+        both.width() > 0.01 && both.height() > 0.01
+    }
+
+    /// The laid-out row as the eye would check it: every control inside
+    /// its bar's insets (the seek line spans the window), no two
+    /// controls on one pixel, no text cut by a clip, every elision
+    /// ending in `…`.
+    fn assert_row_reads(shown: &Shown, width: f32, at: &str) {
+        for (bar, controls) in [(shown.strip, &shown.strip_controls),
+                                (shown.rail, &shown.rail_controls)] {
+            let Some(bar) = bar else { continue };
+            for widget in controls.iter() {
+                assert!(bar.contains_rect(widget.rect),
+                        "outside its bar at {at}: {:?}", widget.rect);
+                if widget.rect.height() > SEEK_BAND {
+                    assert!(widget.rect.left() >= INSET - 0.01
+                            && widget.rect.right() <= width - INSET + 0.01,
+                            "past the inset at {at}: {:?}", widget.rect);
+                }
+                // the seek line is a band over the rail's top edge, the
+                // row starts under it
+                for other in controls.iter().filter(|o| o.id != widget.id) {
+                    assert!(!overlap(widget.rect, other.rect),
+                            "two controls on one pixel at {at}: {:?} {:?}",
+                            widget.rect, other.rect);
+                }
+            }
+        }
+        assert_nothing_cut(shown, at);
+    }
+
+    /// Item 27: from 320 wide up, short and tall, with the longest
+    /// names, nothing in the strip or the rail is cut mid-glyph or laid
+    /// on another control: what does not fit is elided or dropped.
+    #[test]
+    fn nothing_is_cut_mid_glyph_from_320_up() {
+        let ctx = context();
+        let targets = targets();
+        let model = crowded_strip(&targets);
+        let long = "a very long title that will not fit ".repeat(3);
+        let deck = local_model(&long);
+        let external = RailModel {
+            art: None, can_control: true, playing: true,
+            play_hover: "Play/pause", title: &long,
+            artist: Some("Oklou"), hover: "via Spotify", local: None,
+        };
+        let widths = (320..=1600).step_by(8).map(|w| w as f32)
+            .chain([559.0, 560.0, 561.0, 899.0, 900.0, 901.0]);
+        for width in widths {
+            for height in [400.0, 640.0] {
+                for rail in [&deck, &external] {
+                    let shown = settled(&ctx, input(width, height), 1.0,
+                                        &model, Some(rail));
+                    assert_row_reads(&shown, width,
+                                     &format!("{width}x{height}"));
+                }
             }
         }
     }
 
+    /// Item 27, design 3.1: the class is the bar's width, and a window
+    /// under 420 high is the smallest whatever its width.
     #[test]
-    fn a_narrow_strip_cuts_the_readouts_and_keeps_its_buttons() {
+    fn size_classes_follow_the_design_table() {
+        use SizeClass::*;
+        for (width, height, class) in [(1600.0, 900.0, Wide), (900.0, 640.0, Wide),
+                                       (899.0, 640.0, Middle), (560.0, 640.0, Middle),
+                                       (559.0, 640.0, Narrow), (320.0, 640.0, Narrow),
+                                       (1100.0, 419.0, Narrow), (1100.0, 420.0, Wide)] {
+            assert_eq!(SizeClass::of(width, height), class, "{width}x{height}");
+        }
+    }
+
+    /// Item 27: what each class keeps, counted on the laid-out strip.
+    #[test]
+    fn each_strip_class_keeps_what_the_table_gives_it() {
         let ctx = context();
         let targets = targets();
-        let shown = settled(&ctx, input(560.0, 400.0), 1.0,
-                            &strip_model(&targets), None);
-        let squares: Vec<_> = shown.strip_controls.iter()
-            .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).collect();
-        assert_eq!(squares.len(), 6);
-        for widget in squares {
-            assert!(widget.rect.right() <= 560.0 - INSET + 0.01);
-            assert_eq!(widget.interact_rect, widget.rect, "not clipped");
+        let model = crowded_strip(&targets);
+        // (size, controls, 28x28 buttons, 84 px chips, a 140 px source)
+        for ((width, height), controls, squares, chips, source_140) in [
+            ((1000.0, 640.0), 12, 6, 3, false),
+            ((700.0, 640.0), 9, 6, 0, true),
+            ((400.0, 640.0), 4, 2, 0, false),
+            ((1100.0, 400.0), 4, 2, 0, false),
+        ] {
+            let shown = settled(&ctx, input(width, height), 1.0, &model, None);
+            let at = format!("{width}x{height}");
+            let row = &shown.strip_controls;
+            assert_eq!(row.len(), controls, "strip controls at {at}");
+            let width_of = |w: f32| row.iter()
+                .filter(|c| (c.rect.width() - w).abs() < 0.01).count();
+            assert_eq!(width_of(CONTROL), squares, "buttons at {at}");
+            assert_eq!(width_of(CHIP_WIDTH), chips, "readout chips at {at}");
+            assert_eq!(width_of(SOURCE_MIDDLE) == 1, source_140,
+                       "the source chip at {at}");
+            let texts = painted_text(&shown.output);
+            assert!(texts.iter().any(|t| t.text.starts_with("MODE")),
+                    "the mode chip at {at}");
+            assert!(texts.iter().any(|t| t.text == "LIVE"), "LIVE at {at}");
         }
+    }
+
+    /// Item 27: where the strip is short of room the mode chip gives
+    /// way: its name is elided with `…` and its arrow stays inside it.
+    #[test]
+    fn the_mode_chip_shrinks_and_elides_and_keeps_its_arrow() {
+        let ctx = context();
+        let targets = targets();
+        let model = crowded_strip(&targets);
+        for (width, elided) in [(1000.0, false), (600.0, true), (560.0, true),
+                                (320.0, true)] {
+            let shown = settled(&ctx, input(width, 640.0), 1.0, &model, None);
+            let texts = painted_text(&shown.output);
+            let name = texts.iter().find(|t| t.text.starts_with("MODE"))
+                .unwrap_or_else(|| panic!("the mode chip at {width}"));
+            let chip = shown.strip_controls.iter()
+                .find(|w| w.rect.contains_rect(name.rect))
+                .unwrap_or_else(|| panic!("the chip around its name at {width}"));
+            assert!(chip.rect.width() <= MODE_WIDTH);
+            assert_eq!(name.elided, elided, "{} at {width}", name.text);
+            if elided {
+                assert!(name.text.ends_with('…'), "{}", name.text);
+            } else {
+                assert_eq!(name.text, "MODERing · oscillogram");
+            }
+            // the arrow: a filled path wholly inside the chip, right of
+            // the name
+            let arrow = shown.output.shapes.iter().any(|clipped| matches!(
+                &clipped.shape, egui::Shape::Path(path)
+                    if path.points.len() == 3
+                    && path.points.iter().all(|p| chip.rect.contains(*p)
+                                              && p.x > name.rect.right())));
+            assert!(arrow, "the arrow inside the mode chip at {width}");
+        }
+    }
+
+    /// Item 27: every deck control the rail drops in a class is the
+    /// menu's in that class, and the other way round.
+    #[test]
+    fn what_the_rail_drops_the_menu_carries() {
+        use SizeClass::*;
+        for class in [Wide, Middle, Narrow] {
+            for control in DeckControl::ALL {
+                assert_ne!(control.on_rail(class), control.in_menu(class));
+            }
+        }
+        let in_menu = |class| DeckControl::ALL.into_iter()
+            .filter(|c| c.in_menu(class)).collect::<Vec<_>>();
+        assert!(in_menu(Wide).is_empty());
+        assert_eq!(in_menu(Middle), [DeckControl::Volume, DeckControl::Shuffle,
+                                     DeckControl::Repeat]);
+        assert_eq!(in_menu(Narrow), DeckControl::ALL);
     }
 
     #[test]
