@@ -245,8 +245,8 @@ reconstruction), `renderer` (`gl`/`cairo`), `max_fps` (0 = monitor,
 | F | fps → nerd HUD → off |
 | L | playlist drawer |
 | P | float over everything (Wayland) · pin above (X11) |
-| ← / → | seek ±5 s · playlist step |
-| ↑ / ↓ | volume |
+| ← → ↑ ↓ | orbit a 3D view |
+| ← / → on a focused slider | step it |
 | ? / H / F1 | the keys card |
 | Esc | close the keys card or a drawer → leave compose → fullscreen → mini → quit |
 | Q | quit |

@@ -565,3 +565,25 @@ for ctl.
 Mine, for the record: F is the stats toggle and F11 is fullscreen. I pressed F,
 then Esc, and Esc in the plain window quit the stage's instance (a clean quit,
 no core).
+
+## The 4.9.0 package, smoked on the stage and installed (2026-12-08 13:09-13:11 PST)
+
+`packaging/build-deb.sh` at c07c770 → `packaging/dist/phosphor_4.9.0_amd64.deb` (7264988 bytes, sha256 0c7c907dddab3c6c…), Version 4.9.0,
+the same Depends as 4.8.0. The binary taken out of it (`dpkg-deb -x`, sha256 1a944ac7168c6caf…) ran on the headless SwayFX stage:
+
+- `--version`: `phosphor 4.9.0 (v4)`; every ctl reply carries `"version":"4.9.0"`. The man page inside names the keys card.
+- Window rect 1100x700. Log: `Caps { backend: Wayland, … has_layer_shell: true }`, surface Rgb10a2Unorm.
+- With a paused track: `H` put up the keys card over the scope, strip and rail whole above and below it (looked at); Esc took it down.
+  A click on the gear opened the settings drawer on the right, LOOK, SIGNAL (Source first), WINDOW; scrolled to its end, the foot reads
+  `PHOSPHOR 4.9.0 · MANUAL · KEYS ?` and ENGINE sits above it (looked at). Esc closed the drawer; the app stayed up.
+- `ctl float on`: the output's layer list shows `phosphor-float`, overlay, 280x280 at 2256,96; log `format Bgra8Unorm, present Mailbox`;
+  the window's fps lines read 165.0 for each second the float was up (t 90.5 to 98.5). `ctl float off`: the layer list is `[]`.
+- `ctl quit`: phosphor dump count 31 before, 31 after.
+
+Installed on Ben's desk with `dpkg -i` at 13:11:11: `dpkg-query` 4.9.0, `/usr/bin/phosphor` sha256 1a944ac7168c6caf… (the same as the smoked
+binary), `phosphor --version` 4.9.0. His running instance was left alone and keeps the 4.8.0 binary until it is reopened.
+
+Found on the way: the manual's keys table gave ← / → as seek and ↑ / ↓ as volume. Neither 4.7.4 (`keyboard.rs` at ea8f1da) nor 4.8.0
+(a628159) does that: the arrows orbit a 3D view, and ← / → step a focused slider (`rail.rs`); the keys card already said so. The table is fixed.
+
+Not done with the package: a look at it on Ben's desk, X11, scale 2, a real game under the float.
