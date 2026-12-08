@@ -694,5 +694,5 @@ Not seen: the float over a real game with music (the stage plays only a silent t
 
 `packaging/dist/phosphor_4.12.0_amd64.deb` at 14b4ba3 (Version 4.12.0, sha256 b3aa5196…). Its binary on the stage: `--version` 4.12.0;
 `float backing trace` then `float on` → `phosphor-float` with `backing: trace`; off; backing back to vignette; M → `border none`, M →
-`pixel` 2; quit, phosphor dumps 31 → 31. Installed by `dpkg -i`; `/usr/bin/phosphor` == the smoked binary (sha256 in the line below).
+`pixel` 2; quit, phosphor dumps 31 → 31. Installed by `dpkg -i` 14:09:53; `/usr/bin/phosphor` sha256 fa263529… == the smoked binary.
 No Phosphor of Ben's was running.
