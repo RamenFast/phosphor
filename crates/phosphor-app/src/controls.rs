@@ -244,6 +244,15 @@ pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
     ui.painter().rect_filled(rect, 0.0, palette.surface_2);
     let mut field = ui.new_child(UiBuilder::new().id_salt(spec.label)
         .max_rect(rect).layout(Layout::right_to_left(Align::Center)));
+    // The DragValue is a button the chip's whole width, and a button
+    // centres its text: over the label (seen on the stage, `GLO70 %`).
+    // So its own text shows only while it is a text field; at rest the
+    // chip paints the value at its right edge, where AUTO stands too.
+    let typing = {
+        let id = field.next_auto_id();
+        field.memory(|memory| memory.has_focus(id))
+    };
+    let value_ink = if typing { palette.ink } else { Color32::TRANSPARENT };
     {
         let style = field.style_mut();
         style.spacing.interact_size = vec2(CHIP_WIDTH, CONTROL);
@@ -256,7 +265,7 @@ pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
             state.weak_bg_fill = Color32::TRANSPARENT;
             state.bg_stroke = Stroke::NONE;
             state.expansion = 0.0;
-            state.fg_stroke = Stroke::new(1.0, palette.ink);
+            state.fg_stroke = Stroke::new(1.0, value_ink);
         }
     }
     let mut shown = *value;
@@ -290,6 +299,10 @@ pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
     let editing = response.has_focus().then_some(response.id);
     if ui.is_rect_visible(rect) && editing.is_none() {
         let hot = response.hovered() || response.dragged();
+        if !typing {
+            ui.painter().text(pos2(rect.right() - CHIP_PAD, rect.center().y),
+                Align2::RIGHT_CENTER, display(shown), data_font(), palette.ink);
+        }
         chip_dress(ui, palette, rect, label, hot);
     }
     ChipOutput { changed, editing }
@@ -1075,6 +1088,29 @@ mod tests {
             assert!((spec.display)(value).chars().count() <= 5,
                     "{} {}", spec.label, (spec.display)(value));
         }
+    }
+
+    /// By measure, not by character count: the label at the chip's
+    /// left, a gap, and the widest value at its right fit in 84 px.
+    #[test]
+    fn a_chips_label_and_its_widest_value_do_not_meet() {
+        let ctx = context();
+        let _ = ctx.run(input(980.0, 640.0), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for (spec, value) in [(&GAIN, 19.99), (&GAIN, 9.999),
+                                      (&GLOW, 0.98), (&BEAM, 30.0),
+                                      (&VOLUME, VOLUME.maximum)] {
+                    let label = ui.painter()
+                        .layout_job(label_job(spec.label, Color32::WHITE));
+                    let text = ui.painter().layout_no_wrap(
+                        (spec.display)(value), data_font(), Color32::WHITE);
+                    let used = CHIP_PAD + label.size().x + ITEM_GAP
+                        + text.size().x + CHIP_PAD;
+                    assert!(used <= CHIP_WIDTH, "{} {}: {used} of {CHIP_WIDTH}",
+                            spec.label, (spec.display)(value));
+                }
+            });
+        });
     }
 
     #[test]
