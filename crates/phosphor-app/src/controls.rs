@@ -798,47 +798,72 @@ fn source_chip(ui: &mut Ui, palette: &Palette, model: &StripModel,
         valign: Align::Center, ..Default::default()
     });
     combo_chip(ui, palette, "target", width, source,
-               model.source_hover, |ui| {
-        // grouped: OUT (whole outputs) · APP (one program) · IN
-        // (microphones) — a flat list made the three kinds blur
-        let mut last_kind = "";
-        for (id, label) in model.targets {
-            let kind = if id.starts_with("app:") {
-                "Applications"
-            } else if id.ends_with(".monitor") {
-                "Outputs"
-            } else {
-                "Microphones"
-            };
-            if kind != last_kind {
-                if !last_kind.is_empty() {
-                    ui.add_space(2.0);
-                }
-                ui.label(label_job(kind, palette.ink_2));
-                last_kind = kind;
-            }
-            // the check marks what actually FEEDS the beam — nothing is
-            // checked while a file plays (the ghost-selection bug)
-            if ui.selectable_label(model.scoping == Some(id.as_str()), label)
-                .clicked()
-            {
-                events.push(StripEvent::Target(id.clone()));
-            }
+               model.source_hover, |ui| source_list(ui, palette, model, events));
+}
+
+/// The open source list's least width: a device's name reads whole in
+/// it, however narrow the chip that opens it.
+const SOURCE_LIST_WIDTH: f32 = 280.0;
+
+/// The open source list (item 34, design 3.6): the targets under their
+/// kind's head, then the mix and the re-scan rows. Each row is a list
+/// row, 28 apart (item 21); the head already says the kind, so a row
+/// drops its `APP · `, `OUT · ` or `IN · `. The source feeding the beam
+/// wears the accent bar; nothing does while a file plays (the
+/// ghost-selection bug).
+fn source_list(ui: &mut Ui, palette: &Palette, model: &StripModel,
+               events: &mut Vec<StripEvent>) {
+    use crate::drawer::list_row;
+    ui.set_min_width(SOURCE_LIST_WIDTH);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // grouped: OUT (whole outputs) · APP (one program) · IN
+    // (microphones) — a flat list made the three kinds blur
+    let mut last_kind = "";
+    for (id, label) in model.targets {
+        let (kind, prefix) = if id.starts_with("app:") {
+            ("Applications", "APP · ")
+        } else if id.ends_with(".monitor") {
+            ("Outputs", "OUT · ")
+        } else {
+            ("Microphones", "IN · ")
+        };
+        if kind != last_kind {
+            list_head(ui, palette, kind, !last_kind.is_empty());
+            last_kind = kind;
         }
-        ui.separator();
-        if ui.selectable_label(model.mixing,
-            format!("{}  Mix several apps…", icon::STACK)).clicked()
-        {
-            events.push(StripEvent::Mix);
+        let name = label.strip_prefix(prefix).unwrap_or(label);
+        if list_row(ui, palette, name, model.scoping == Some(id.as_str())).clicked() {
+            events.push(StripEvent::Target(id.clone()));
         }
-        // the refresh button that sat beside the old source combo
-        if ui.selectable_label(false,
-            format!("{}  Re-scan devices and apps", icon::ARROW_CLOCKWISE))
-            .clicked()
-        {
-            events.push(StripEvent::Rescan);
-        }
-    });
+    }
+    ui.add_space(ITEM_GAP);
+    let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(rule.x_range(), rule.center().y, Stroke::new(1.0, palette.line));
+    ui.add_space(ITEM_GAP);
+    if list_row(ui, palette, &format!("{}  Mix several apps…", icon::STACK), model.mixing)
+        .clicked()
+    {
+        events.push(StripEvent::Mix);
+    }
+    // the refresh button that sat beside the old source combo
+    if list_row(ui, palette, &format!("{}  Re-scan devices and apps",
+                                      icon::ARROW_CLOCKWISE), false).clicked()
+    {
+        events.push(StripEvent::Rescan);
+    }
+}
+
+/// A head in a list (label style, 11 px), its text where the rows'
+/// text starts; `GROUP_GAP` over it when a group came before.
+fn list_head(ui: &mut Ui, palette: &Palette, title: &str, after_group: bool) {
+    if after_group {
+        ui.add_space(GROUP_GAP);
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0),
+                                           Sense::hover());
+    let galley = ui.painter().layout_job(label_job(title, palette.ink_2));
+    ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+                        galley, palette.ink_2);
 }
 
 /// The track volume chip on the rail.
@@ -1835,5 +1860,102 @@ mod tests {
         assert_eq!(time_text(9.0, 600.0), " 0:09 / 10:00");
         assert_eq!(time_text(599.0, 600.0).len(),
                    time_text(9.0, 600.0).len());
+    }
+
+    /// The open source list drawn alone in a 300 wide area, as its
+    /// popup holds it: (painted output, its clickable rows).
+    fn source_list_frame(ctx: &egui::Context, model: &StripModel)
+                         -> (egui::FullOutput, Vec<egui::WidgetRect>) {
+        let palette = crate::theme::palette("blossom-dark");
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 600.0));
+        let output = ctx.run(input(1100.0, 700.0), |ctx| {
+            // no fade: the bar is read at its full colour
+            egui::Area::new(Id::new("source-list")).fixed_pos(area.min).fade_in(false)
+                .show(ctx, |ui| {
+                    ui.set_width(area.width());
+                    let mut events = Vec::new();
+                    source_list(ui, &palette, model, &mut events);
+                });
+        });
+        let own = Id::new("source-list").with("move");
+        (output, controls_in(ctx, area).into_iter().filter(|w| w.id != own).collect())
+    }
+
+    fn spaceless(text: &str) -> String {
+        text.replace(' ', "")
+    }
+
+    /// Item 34 and item 21: in the open source list the rows drop the
+    /// `APP · `, `OUT · `, `IN · ` prefixes their heads already say;
+    /// the heads are in the label style (11 px), in kind order; the rows
+    /// are list rows, 28 high and 28 apart; the source feeding the beam
+    /// wears a 2 px accent bar at its row's left edge. The closed chip,
+    /// with no head over it, keeps its prefix.
+    #[test]
+    fn the_source_list_drops_the_prefixes_under_its_heads() {
+        let palette = crate::theme::palette("blossom-dark");
+        let targets: Vec<(String, String)> = vec![
+            ("app:spotify".into(), "APP · Spotify".into()),
+            ("app:firefox".into(), "APP · Firefox".into()),
+            ("alsa_output.pci.analog-stereo.monitor".into(),
+             "OUT · Built-in Audio Analog Stereo".into()),
+            ("alsa_input.usb-q2u".into(), "IN · Q2U Microphone".into()),
+        ];
+        let model = StripModel {
+            scoping: Some("alsa_output.pci.analog-stereo.monitor"),
+            ..strip_model(&targets)
+        };
+        let ctx = context();
+        for _ in 0..2 {
+            source_list_frame(&ctx, &model);
+        }
+        let (output, rows) = source_list_frame(&ctx, &model);
+        let texts = painted_text(&output);
+        for text in &texts {
+            for prefix in ["APP·", "OUT·", "IN·"] {
+                assert!(!spaceless(&text.text).starts_with(prefix),
+                        "`{}` keeps its prefix under its head", text.text);
+            }
+        }
+        let at = |needle: &str| texts.iter()
+            // a row may start with its icon
+            .find(|t| spaceless(&t.text).ends_with(&spaceless(needle)))
+            .unwrap_or_else(|| panic!("`{needle}` is painted")).rect;
+        let heads: Vec<Rect> = ["APPLICATIONS", "OUTPUTS", "MICROPHONES"].iter()
+            .map(|head| at(head)).collect();
+        for head in &heads {
+            assert!(head.height() < 16.0, "label style, 11 px: {head:?}");
+        }
+        assert!(heads.windows(2).all(|pair| pair[0].top() < pair[1].top()));
+        let (mix, rescan) = (at("Mix several apps…").center(),
+                             at("Re-scan devices and apps").center());
+        let target_rows: Vec<Rect> = rows.iter().map(|w| w.rect)
+            .filter(|r| !r.contains(mix) && !r.contains(rescan))
+            .collect();
+        assert_eq!(target_rows.len(), 4, "{target_rows:?}");
+        for row in &rows {
+            assert_eq!(row.rect.height(), 28.0, "a list row is 28 high: {:?}", row.rect);
+        }
+        assert_eq!(target_rows[1].top() - target_rows[0].top(), 28.0,
+                   "rows of one kind are 28 apart");
+        let spotify = target_rows[0];
+        assert!(spotify.contains(at("Spotify").center()));
+        let current = rows.iter().map(|w| w.rect)
+            .find(|r| r.contains(at("Built-in Audio Analog Stereo").center()))
+            .expect("the output row");
+        let bars: Vec<Rect> = output.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Rect(shape) if shape.fill == palette.accent
+                && shape.rect.width() == 2.0 => Some(shape.rect),
+            _ => None,
+        }).collect();
+        assert_eq!(bars, vec![Rect::from_min_size(current.min, vec2(2.0, 28.0))],
+                   "one bar, on the row feeding the beam");
+        // the closed chip keeps its prefix: no head stands over it
+        let closed = StripModel { source: "OUT · Built-in Audio Analog Stereo",
+                                  source_glyph: icon::SPEAKER_HIGH, ..model };
+        let shown = settled(&ctx, input(1100.0, 700.0), 1.0, &closed, None);
+        assert!(painted_text(&shown.output).iter()
+                    .any(|t| spaceless(&t.text).contains("OUT·Built-in")),
+                "the closed chip reads `OUT · name`");
     }
 }
