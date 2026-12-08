@@ -44,6 +44,8 @@ pub(crate) enum ControlVerb {
     Clip,
     /// focus + deiconify the window (single-instance forward, agents)
     Raise,
+    /// the float: one change, or a read of its state
+    Float(crate::protocol::FloatOp),
     /// load a file into the player (single-instance file forward)
     Open(String),
     Quit,
@@ -293,6 +295,7 @@ fn control_verb_of(request: CtlRequest) -> ControlVerb {
         CtlRequest::Snapshot => ControlVerb::Snapshot,
         CtlRequest::Clip => ControlVerb::Clip,
         CtlRequest::Raise => ControlVerb::Raise,
+        CtlRequest::Float { op } => ControlVerb::Float(op),
         CtlRequest::Open { path } => ControlVerb::Open(path),
         CtlRequest::Quit => ControlVerb::Quit,
     }
@@ -689,6 +692,10 @@ mod tests {
         assert!(matches!(
             verb_of(r#"{"op":"ctl","verb":"raise"}"#),
             ControlVerb::Raise
+        ));
+        assert!(matches!(
+            verb_of(r#"{"op":"ctl","verb":"float","args":{"set":"toggle"}}"#),
+            ControlVerb::Float(crate::protocol::FloatOp::Toggle)
         ));
         match verb_of(r#"{"op":"ctl","verb":"open","args":{"path":"/b.flac"}}"#) {
             ControlVerb::Open(p) => assert_eq!(p, "/b.flac"),

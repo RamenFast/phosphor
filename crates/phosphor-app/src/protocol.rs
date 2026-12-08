@@ -93,8 +93,134 @@ pub(crate) enum CtlRequest {
     Snapshot,
     Clip,
     Raise,
+    Float { op: FloatOp },
     Open { path: String },
     Quit,
+}
+
+/// One `ctl float` request: one change to the float, or none (`Status`).
+/// The reply always carries the float's whole state.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FloatOp {
+    Status,
+    On,
+    Off,
+    Toggle,
+    Corner(String),
+    Size(i64),
+    Opacity(f64),
+    Inset(i64, i64),
+    Backing(String),
+    Strength(f64),
+}
+
+pub(crate) const FLOAT_CORNERS: [&str; 4] = ["tl", "tr", "bl", "br"];
+pub(crate) const FLOAT_BACKINGS: [&str; 3] = ["off", "vignette", "solid"];
+
+impl FloatOp {
+    /// The request if its value is one the float can take, else what is
+    /// wrong with it and a command that works. Out-of-range is refused,
+    /// not clamped: the caller should know what it got.
+    fn checked(self) -> Result<FloatOp, WireError> {
+        let bad = match &self {
+            FloatOp::Corner(name) if !FLOAT_CORNERS.contains(&name.as_str()) => {
+                Some(("float corner is one of tl tr bl br", "phosphor ctl float corner tr"))
+            }
+            FloatOp::Backing(name) if !FLOAT_BACKINGS.contains(&name.as_str()) => Some((
+                "float backing is one of off vignette solid",
+                "phosphor ctl float backing vignette",
+            )),
+            FloatOp::Size(side) if !(140..=1000).contains(side) => Some((
+                "float size is the square's side in pixels, 140..1000",
+                "phosphor ctl float size 280",
+            )),
+            FloatOp::Opacity(value) if !(0.1..=1.0).contains(value) => {
+                Some(("float opacity is 0.1..1", "phosphor ctl float opacity 0.85"))
+            }
+            FloatOp::Strength(value) if !(0.0..=1.0).contains(value) => {
+                Some(("float strength is 0..1", "phosphor ctl float strength 0.45"))
+            }
+            FloatOp::Inset(x, y) if !(0..=4096).contains(x) || !(0..=4096).contains(y) => Some((
+                "float inset is two distances in pixels, each 0..4096",
+                "phosphor ctl float inset 24 96",
+            )),
+            _ => None,
+        };
+        match bad {
+            Some((error, fix)) => Err(WireError::new(error, fix)),
+            None => Ok(self),
+        }
+    }
+
+    fn to_wire(&self) -> Value {
+        match self {
+            FloatOp::Status => json!({}),
+            FloatOp::On => json!({ "set": "on" }),
+            FloatOp::Off => json!({ "set": "off" }),
+            FloatOp::Toggle => json!({ "set": "toggle" }),
+            FloatOp::Corner(name) => json!({ "corner": name }),
+            FloatOp::Size(side) => json!({ "size": side }),
+            FloatOp::Opacity(value) => json!({ "opacity": value }),
+            FloatOp::Inset(x, y) => json!({ "inset": [x, y] }),
+            FloatOp::Backing(name) => json!({ "backing": name }),
+            FloatOp::Strength(value) => json!({ "strength": value }),
+        }
+    }
+
+    /// `float`, `float on`, `float corner br`, `float inset 24 96`, …
+    fn from_cli(rest: &[&str]) -> Result<FloatOp, WireError> {
+        let usage = || {
+            WireError::new(
+                "float takes nothing (its state), on, off, toggle, or one of: corner tl|tr|bl|br, \
+                 size N, opacity N, inset X Y, backing off|vignette|solid, strength N",
+                "phosphor ctl float toggle",
+            )
+        };
+        let number = |at: usize| rest.get(at).and_then(|word| word.parse::<f64>().ok()).filter(|n| n.is_finite());
+        let whole = |at: usize| rest.get(at).and_then(|word| word.parse::<i64>().ok());
+        let op = match (rest.first().copied(), rest.len()) {
+            (None, _) => FloatOp::Status,
+            (Some("on"), 1) => FloatOp::On,
+            (Some("off"), 1) => FloatOp::Off,
+            (Some("toggle"), 1) => FloatOp::Toggle,
+            (Some("corner"), 2) => FloatOp::Corner(rest[1].to_string()),
+            (Some("backing"), 2) => FloatOp::Backing(rest[1].to_string()),
+            (Some("size"), 2) => FloatOp::Size(whole(1).ok_or_else(usage)?),
+            (Some("opacity"), 2) => FloatOp::Opacity(number(1).ok_or_else(usage)?),
+            (Some("strength"), 2) => FloatOp::Strength(number(1).ok_or_else(usage)?),
+            (Some("inset"), 3) => FloatOp::Inset(whole(1).ok_or_else(usage)?, whole(2).ok_or_else(usage)?),
+            _ => return Err(usage()),
+        };
+        op.checked()
+    }
+
+    /// The wire side: one key per request, `{}` for the state.
+    fn from_wire(args: &Value) -> Result<FloatOp, WireError> {
+        let wrong = |what: &str, fix: &str| WireError::new(what, fix);
+        let keys: Vec<&str> = args.as_object().map(|map| map.keys().map(String::as_str).collect()).unwrap_or_default();
+        let op = match keys.as_slice() {
+            [] => FloatOp::Status,
+            ["set"] => match args["set"].as_str() {
+                Some("on") => FloatOp::On,
+                Some("off") => FloatOp::Off,
+                Some("toggle") => FloatOp::Toggle,
+                _ => return Err(wrong("float 'set' is on, off or toggle", "phosphor ctl float toggle")),
+            },
+            ["corner"] => FloatOp::Corner(args["corner"].as_str().unwrap_or_default().to_string()),
+            ["backing"] => FloatOp::Backing(args["backing"].as_str().unwrap_or_default().to_string()),
+            ["size"] => FloatOp::Size(args["size"].as_i64().unwrap_or(-1)),
+            ["opacity"] => FloatOp::Opacity(args["opacity"].as_f64().unwrap_or(-1.0)),
+            ["strength"] => FloatOp::Strength(args["strength"].as_f64().unwrap_or(-1.0)),
+            ["inset"] => FloatOp::Inset(args["inset"][0].as_i64().unwrap_or(-1), args["inset"][1].as_i64().unwrap_or(-1)),
+            _ => {
+                return Err(wrong(
+                    "float takes one of: set, corner, size, opacity, inset, backing, strength (or nothing, for its state)",
+                    "phosphor ctl float toggle",
+                ));
+            }
+        };
+        op.checked()
+    }
 }
 
 impl CtlRequest {
@@ -118,6 +244,7 @@ impl CtlRequest {
             CtlRequest::Snapshot => "snapshot",
             CtlRequest::Clip => "clip",
             CtlRequest::Raise => "raise",
+            CtlRequest::Float { .. } => "float",
             CtlRequest::Open { .. } => "open",
             CtlRequest::Quit => "quit",
         }
@@ -150,6 +277,16 @@ impl CtlRequest {
         ("snapshot", &[]),
         ("clip", &[]),
         ("raise", &[]),
+        ("float", &[]),
+        ("float", &["on"]),
+        ("float", &["off"]),
+        ("float", &["toggle"]),
+        ("float", &["corner", "br"]),
+        ("float", &["size", "320"]),
+        ("float", &["opacity", "0.7"]),
+        ("float", &["inset", "24", "96"]),
+        ("float", &["backing", "solid"]),
+        ("float", &["strength", "0.5"]),
         ("open", &["/music/song.flac"]),
         ("quit", &[]),
     ];
@@ -179,6 +316,7 @@ impl CtlRequest {
             CtlRequest::Capture { on } => json!({ "on": on }),
             CtlRequest::Target { id } => json!({ "id": id.to_wire() }),
             CtlRequest::Open { path } => json!({ "path": path }),
+            CtlRequest::Float { op } => op.to_wire(),
         };
         json!({ "op": "ctl", "verb": self.verb(), "args": args })
     }
@@ -199,6 +337,9 @@ impl CtlRequest {
             "clip" => CtlRequest::Clip,
             "raise" => CtlRequest::Raise,
             "quit" => CtlRequest::Quit,
+            "float" => CtlRequest::Float {
+                op: FloatOp::from_cli(rest).map_err(|wrong| wrong.error)?,
+            },
             "open" => CtlRequest::Open {
                 path: rest
                     .first()
@@ -384,6 +525,9 @@ impl CtlRequest {
                     })?,
                 }
             }
+            "float" => CtlRequest::Float {
+                op: FloatOp::from_wire(args)?,
+            },
             "open" => CtlRequest::Open {
                 path: str_arg("path").ok_or_else(|| {
                     WireError::new("open needs a 'path'", "phosphor ctl open /music/song.flac")
@@ -428,6 +572,35 @@ pub(crate) fn end_event(reason: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_refuses_what_it_cannot_take_and_its_fix_runs() {
+        for args in [
+            json!({"corner": "middle"}),
+            json!({"size": 20}),
+            json!({"size": "big"}),
+            json!({"opacity": 0.0}),
+            json!({"strength": 1.5}),
+            json!({"inset": [24]}),
+            json!({"backing": "fog"}),
+            json!({"set": "maybe"}),
+            json!({"size": 280, "corner": "tr"}),
+            json!({"colour": "red"}),
+        ] {
+            let wrong = CtlRequest::from_wire_args("float", &args)
+                .err()
+                .unwrap_or_else(|| panic!("float {args} must be refused"));
+            let words: Vec<&str> = wrong.fix.strip_prefix("phosphor ctl ").unwrap().split_whitespace().collect();
+            let (verb, rest) = words.split_first().unwrap();
+            CtlRequest::from_cli(verb, rest).unwrap_or_else(|e| panic!("fix `{}` does not run: {e}", wrong.fix));
+        }
+        assert!(CtlRequest::from_cli("float", &["size"]).is_err());
+        assert!(CtlRequest::from_cli("float", &["on", "please"]).is_err());
+        assert_eq!(
+            CtlRequest::from_wire_args("float", &json!({})).unwrap(),
+            CtlRequest::Float { op: FloatOp::Status }
+        );
+    }
 
     #[test]
     fn every_example_round_trips_cli_to_wire_to_request() {

@@ -766,6 +766,11 @@ fn schema_document() -> Value {
                                "note": "mix:app:a+app:b folds several \
                                         app streams into one beam"},
                     "raise": {"args": {}, "note": "focus + deiconify the window; result.raised is false, with a reason and a fix, where the window system forbids it (native Wayland)"},
+                    "float": {"args": {"set": "on|off|toggle", "corner": "tl|tr|bl|br",
+                                       "size": "integer 140..1000", "opacity": "number 0.1..1",
+                                       "inset": "[x, y] integers 0..4096",
+                                       "backing": "off|vignette|solid", "strength": "number 0..1"},
+                              "note": "the scope as an overlay above everything, fullscreen games included; it takes no clicks and no focus. One key per request, none reads the state; result is always the float's whole state. Needs a layer-shell Wayland compositor and the Vulkan renderer: status error says which is missing"},
                     "open": {"args": {"path": "audio file path"},
                              "note": "load into the player and focus"},
                     "snapshot": {"args": {}, "note": "reply deferred until PNG lands"},

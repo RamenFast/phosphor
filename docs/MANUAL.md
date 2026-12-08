@@ -214,7 +214,11 @@ One binary, station-grade: JSON everywhere, exit codes `0` ok ·
 - `phosphor probe [--json]` — one-shot live state, including
   `source` (what actually feeds the beam: capture/mix/player/silent).
 - `phosphor ctl <verb>` — `play pause toggle stop next previous seek
-  volume mode theme ui capture target open raise snapshot clip quit`;
+  volume mode theme ui capture target open raise float snapshot clip quit`;
+  `float on|off|toggle` hangs the scope over everything, a fullscreen
+  game included, without taking clicks or focus (`float corner br`,
+  `size 320`, `opacity 0.7`, `inset 24 96`, `backing off|vignette|solid`,
+  `strength 0.5`; bare `float` reads its state);
   `target mix:app:a+app:b` folds apps; `snapshot`/`clip` replies wait
   for the file and return its path.
 - `phosphor tap` — NDJSON beam stream: per-frame mode, segment count,

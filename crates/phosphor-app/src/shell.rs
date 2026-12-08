@@ -1757,6 +1757,7 @@ impl Shell {
                         continue;
                     }
                 }
+                ControlVerb::Float(op) => self.control_float(op),
                 ControlVerb::Quit => {
                     // reply first, THEN ask to quit
                     let _ = request.reply.send(
@@ -2769,6 +2770,84 @@ impl Shell {
             inset_y: self.settings.float_inset_y.clamp(0, 4096) as u32,
             size: self.settings.float_size.clamp(140, 1000) as u32,
         }
+    }
+
+    /// `ctl float`: one change (or none), then the float's whole state.
+    /// What it sets is saved, so the float comes back the way it was left.
+    fn control_float(&mut self, op: crate::protocol::FloatOp)
+                     -> serde_json::Value {
+        use crate::protocol::FloatOp;
+        use serde_json::json;
+        let mut moved = false;
+        let mut changed = true;
+        match op {
+            FloatOp::Status => changed = false,
+            FloatOp::On | FloatOp::Off | FloatOp::Toggle => {
+                changed = false;
+                let on = match op {
+                    FloatOp::On => true,
+                    FloatOp::Off => false,
+                    _ => self.float.is_none(),
+                };
+                let outcome = match self.graphics.take() {
+                    Some(mut graphics) => {
+                        let outcome = self.set_float(on, &mut graphics);
+                        self.graphics = Some(graphics);
+                        outcome
+                    }
+                    None => Err("Float is not ready yet: the window \
+                                 has not opened.".to_string()),
+                };
+                if let Err(why) = outcome {
+                    return json!({
+                        "status": "error", "verb": "float",
+                        "error": why,
+                        "fix": "float needs a Wayland compositor with layer-shell (sway, Hyprland, KDE) and the Vulkan renderer; `phosphor ctl float` reads its state",
+                    });
+                }
+            }
+            FloatOp::Corner(name) => {
+                self.settings.float_corner = name;
+                moved = true;
+            }
+            FloatOp::Size(side) => {
+                self.settings.float_size = side;
+                moved = true;
+            }
+            FloatOp::Inset(x, y) => {
+                self.settings.float_inset_x = x;
+                self.settings.float_inset_y = y;
+                moved = true;
+            }
+            FloatOp::Opacity(value) => {
+                self.settings.float_opacity = value as f32;
+            }
+            FloatOp::Backing(name) => self.settings.float_backing = name,
+            FloatOp::Strength(value) => {
+                self.settings.float_backing_strength = value as f32;
+            }
+        }
+        if changed {
+            self.settings.save(&default_path()).ok();
+        }
+        let place = self.float_place();
+        if let Some(float) = self.float.as_mut() {
+            if moved {
+                float.set_place(place);
+                geom_log!("float: moved, {place:?}");
+            }
+            float.dirty = true;
+            self.next_frame_due = Some(Instant::now());
+        }
+        json!({"status": "ok", "verb": "float", "result": {
+            "on": self.float.is_some(),
+            "corner": place.corner.name(),
+            "inset": [place.inset_x, place.inset_y],
+            "size": place.size,
+            "opacity": self.settings.float_opacity,
+            "backing": self.settings.float_backing,
+            "strength": self.settings.float_backing_strength,
+        }})
     }
 
     /// Float on or off. Ok(is it on now), or the plain reason it cannot be.

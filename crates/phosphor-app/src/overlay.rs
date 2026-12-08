@@ -63,7 +63,6 @@ impl Corner {
         }
     }
 
-    #[allow(dead_code)] // `ctl float` uses it: the next commit
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Corner::TopLeft => "tl",
@@ -299,7 +298,6 @@ impl Overlay {
         self.config.present_mode
     }
 
-    #[allow(dead_code)] // `ctl float` uses it: the next commit
     pub(crate) fn set_place(&mut self, place: Place) {
         self.place = place;
         if let Some(layer) = &self.layer {
@@ -467,6 +465,17 @@ mod tests {
         assert_eq!(look_of("vignette", 0.45), (2.0, 0.45));
         assert_eq!(look_of("solid", 7.0), (3.0, 1.0));
         assert_eq!(look_of("fog", 0.3), (2.0, 0.3));
+    }
+
+    #[test]
+    fn the_protocol_and_the_overlay_name_the_same_corners() {
+        for name in crate::protocol::FLOAT_CORNERS {
+            assert_eq!(Corner::parse(name).map(Corner::name), Some(name));
+        }
+        for name in crate::protocol::FLOAT_BACKINGS {
+            // a known name is never the fallback by accident
+            assert_eq!(look_of(name, 0.5).0, match name { "off" => 1.0, "solid" => 3.0, _ => 2.0 });
+        }
     }
 
     #[test]
