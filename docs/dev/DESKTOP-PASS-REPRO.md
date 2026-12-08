@@ -715,3 +715,8 @@ started inside the same session, before Phosphor. Source: the whole-output captu
   fps log `quiet: true`); a pointer move over the window turned it to a play triangle (0.272).
 - **Worktree `2f3165e`:** same stage, no pointer and no ctl: `Pause` sent to the mock over its own bus → play triangle 3 s later
   (`desktop-pass-repro/rail-paused-asleep.png`); `Play` → pause bars 3 s later. Means 0.317 / 0.272 / 0.317, `quiet: true` throughout.
+- **Package 4.12.2** (`packaging/dist/phosphor_4.12.2_amd64.deb` at fa109b8, sha256 f3073a21…): its binary on the stage with the mock, 14:34-14:35:
+  `--version` 4.12.2; Pause over the bus → play triangle (0.272), Play → the rail faded with the live chrome (Ben's desk was playing, so the
+  whole-output capture had signal, `quiet: false`: the live-signal case, not the asleep one); float on/off ok; quit, phosphor dumps 67 → 67.
+  Installed by `dpkg -i` 14:35:32; `/usr/bin/phosphor` sha256 7803b3b2… == the smoked binary. Ben's Phosphor (pid 131665, opened 14:32:09)
+  keeps 4.12.1 until it is reopened.
