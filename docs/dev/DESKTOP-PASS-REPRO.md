@@ -746,3 +746,16 @@ Look sheets: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`.
   the deck card top-left with the cover and all eight controls (looked at); float on → one `phosphor-float` layer, off; M → `border none` 314x314,
   M → 1100x700; quit, phosphor dumps 67 → 67. Installed by `dpkg -i` 15:07:16; `/usr/bin/phosphor` sha256 e9a8d170… == the smoked binary.
   Ben's Phosphor (pid 131665, opened 14:32:09) keeps 4.12.1 until it is reopened.
+
+## The rail returns (4.13.1) — 2026-12-08 15:23-15:24 PST
+
+Ben looked at 4.13.0's deck card on his own screen at 15:14 and wanted the bottom rail back (FEEDBACK, PLAN Part J).
+- **Package 4.13.1** (`packaging/dist/phosphor_4.13.1_amd64.deb` at a0b00e6, sha256 02cb564f…): its binary on the stage (`p/smoke-4131.sh`),
+  silent `galore.flac` opened and paused, 1100x700. Looked at (`~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-rail-returns/v4131-rail-win.png`):
+  the rail along the bottom with the cover, previous / play / next, `galore — Oklou`, `0:01 / 0:40`, VOL, vacuum, shuffle, repeat, list;
+  the strip on top; nothing hanging under the strip but the now-playing card, top-left on the picture as in 4.12.2; the stats plate top middle
+  (`fps 162`). `--version` 4.13.1; float on → one `phosphor-float` layer 360x360, off → none; quit, phosphor dumps 67 → 67.
+- Installed by `dpkg -i`, done by 15:24:24; `/usr/bin/phosphor` sha256 67519569… == the smoked binary. Ben's Phosphor (pid 326800, opened 15:10:14)
+  keeps 4.13.0 until it is reopened.
+- Not looked at here: the middle and narrow classes, the drawers against the rail, an external player's rail (all three are 4.12.2's code and
+  were looked at then; the unit tests that pin them are 4.12.2's and pass), the right-click menu's Auto gain row on this build.
