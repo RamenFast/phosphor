@@ -458,3 +458,26 @@ Seen on the stage (SwayFX `0.6-4c11a202`, branch `nexus`, the build Ben runs):
 So the border on the mini is two of Ben's own rules working: the Greenhouse rule (`floating enable, border pixel 2`, R-028) and the compositor's "every window keeps the frame, even apps that draw their own". The title rule cannot do the job, and anything that can (Phosphor talking to Sway's IPC on each switch, or an exemption in the compositor for a window that first asked for server-side and later asks for client-side) is an exception to a rule he set. Not built. Asked him; my own read is that the mini is a window on his desk and wears the frame, and the float is the bare one.
 
 Not done: the mini's title is unchanged (`Phosphor`); with no rule to read it, nothing would use it.
+
+## Strip and rail, items 22-25: the first look (2026-12-08 01:50:17 PST)
+
+Built by a lane (8a6e88c, 852214b, c86a328, 2fd0922), which saw no window. Looked at by me on the stage (headless SwayFX, 2560x1440, the worktree's release binary, full window 1100x700). Shots are in the pass's scratch folder (`p/shots/s25-*.png`), which is pruned when idle; nothing here depends on them surviving.
+
+Seen:
+- The strip is one row at the top: LIVE lamp, source chip, MODE chip, GAIN / GLOW / BEAM, then six icon buttons at the right. With no track there is no rail and the scope has the rest.
+- **A miss the tests did not catch:** GLOW read `GLO70 %` and BEAM read `BEAM×8`, the value centred over its label (the chip's DragValue is a full-width button, and a button centres its text). Fixed in d557bff: the value is painted at the chip's right edge; a new test measures label + gap + widest value against 84 px. After the fix: `GLOW  30 %`, `BEAM  ×8`.
+- GLOW chip: hover shows a 1 px frame and the tooltip; a click turns it into a text field with the value selected; Enter gives the chip back.
+- With a paused track the rail is one row at the bottom: previous / play / next, title — artist (the artist elided), `0:00 / 0:40`, VOL, a lamp toggle, shuffle, repeat, playlist. The source chip reads `File`.
+- `ctl stop` unloads the track and the rail leaves; the scope takes the row back.
+- The mini button makes the 318x318 mini (sway tree), M brings back 1100x700. The float button puts up the `phosphor-float` overlay layer, 280x280; `ctl float off` takes it away.
+- No crash: coredumpctl's phosphor count stayed 31.
+
+Not seen:
+- Strip and rail heights by pixel rows (36 and 40 are asserted by the headless tests, not measured on a shot).
+- Chips dragged or scrolled; the source and mode lists open; the LIVE lamp clicked; the seek line dragged; the rail's buttons pressed; an external player's rail.
+- Widths under 900; toasts in place of the status line; the compose hint; the mini and the float compared with 4.8.0 by eye.
+
+Noticed, not changed:
+- The track is still named twice: the now-playing card at the scope's top left and the rail. It stayed on screen after `ctl stop` in one shot.
+- A small beam-coloured mark at the window's left edge on the rail's top line at 0:00: the seek handle, half outside.
+- `ctl float` with no argument turns the float on; it does not toggle.
