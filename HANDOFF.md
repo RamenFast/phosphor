@@ -1,5 +1,19 @@
 # Handoff — next session starts here
 
+## v4.12.2 CUT, not published (December 8, 2026 — the rail follows the scoped player)
+
+Branch `nexus/desktop-pass`, on top of 4.12.1 (`57849b9`). Nothing is pushed or tagged. Fix commit `2f3165e` (BUGLOG #36).
+
+- **The rail repaints when the scoped player changes on its own.** Paused from elsewhere, or a new track with the card off: with the
+  capture quiet the scope sleeps, and the rail kept its pause bars and old title until the pointer came by. Now any change to the
+  player it draws marks the chrome dirty.
+- **4.12.1's rail cover is seen now**, on the stage, with a silent mock MPRIS player on the private bus (`docs/dev/desktop-pass-repro/mock-mpris.py`, REPRO
+  '## Rail cover for a scoped player'): the cover, prev/pause/next and `galore — Oklou` in one row.
+
+**Not seen:** Spotify itself on Ben's desk (an https cover through the cache, a real track change).
+
+**Next:** the HDR trial (Ben's desk reports HDR10; SwayFX runs it in SDR), and whatever Ben's first presses of Super+Ctrl+O/P over a game show.
+
 ## v4.12.1 CUT, not published (December 8, 2026 — the scoped player's cover in the rail)
 
 Branch `nexus/desktop-pass`, on top of 4.12.0 (`14b4ba3`). Nothing is pushed or tagged. Feature commit `da188f7`.

@@ -703,3 +703,15 @@ No Phosphor of Ben's was running.
 float on → `phosphor-float`, off; M → `border none`, M → `pixel` 2; 164.6 fps; quit, phosphor dumps 31 → 31. Installed by `dpkg -i`
 14:15:14; `/usr/bin/phosphor` sha256 27c6c6d8… == the smoked binary. No Phosphor of Ben's was running. The rail's new cover for a scoped
 player is not seen here (no MPRIS player on the stage's bus).
+
+## Rail cover for a scoped player — 2026-12-08 14:28-14:32 PST
+
+The stage's Phosphor runs under `dbus-run-session`, so no real player is on its bus. A silent mock MPRIS player
+(`docs/dev/desktop-pass-repro/mock-mpris.py <cover.png>`: Identity `Mockplay`, Playing, `galore` by `Oklou`, `mpris:artUrl` file://, plays no sound)
+started inside the same session, before Phosphor. Source: the whole-output capture (`device:…analog-stereo.monitor`, a passive read), deck empty.
+- **4.12.1 installed binary:** the rail shows the cover, prev/pause/next and `galore — Oklou` in one row. The cover square is `cover.png`
+  (looked at side by side: `desktop-pass-repro/rail-cover-vs-file.png`). `ctl toggle` paused and played the mock (its log: `status -> Paused`, `-> Playing`).
+- **A stale rail (BUGLOG #36):** with the mock Paused the rail kept its pause bars at 1, 3 and 6 s (crop mean 0.317 at each, the scope asleep,
+  fps log `quiet: true`); a pointer move over the window turned it to a play triangle (0.272).
+- **Worktree `2f3165e`:** same stage, no pointer and no ctl: `Pause` sent to the mock over its own bus → play triangle 3 s later
+  (`desktop-pass-repro/rail-paused-asleep.png`); `Play` → pause bars 3 s later. Means 0.317 / 0.272 / 0.317, `quiet: true` throughout.
