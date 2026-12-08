@@ -117,7 +117,7 @@ pub(crate) enum FloatOp {
 }
 
 pub(crate) const FLOAT_CORNERS: [&str; 4] = ["tl", "tr", "bl", "br"];
-pub(crate) const FLOAT_BACKINGS: [&str; 3] = ["off", "vignette", "solid"];
+pub(crate) const FLOAT_BACKINGS: [&str; 4] = ["off", "vignette", "solid", "trace"];
 pub(crate) const FLOAT_PLACE: [&str; 3] = ["on", "off", "toggle"];
 
 impl FloatOp {
@@ -130,7 +130,7 @@ impl FloatOp {
                 Some(("float corner is one of tl tr bl br", "phosphor ctl float corner tr"))
             }
             FloatOp::Backing(name) if !FLOAT_BACKINGS.contains(&name.as_str()) => Some((
-                "float backing is one of off vignette solid",
+                "float backing is one of off vignette solid trace",
                 "phosphor ctl float backing vignette",
             )),
             FloatOp::Size(side) if !(140..=1000).contains(side) => Some((
@@ -179,7 +179,7 @@ impl FloatOp {
         let usage = || {
             WireError::new(
                 "float takes nothing (its state), on, off, toggle, or one of: corner tl|tr|bl|br, \
-                 size N, opacity N, inset X Y, backing off|vignette|solid, strength N, \
+                 size N, opacity N, inset X Y, backing off|vignette|solid|trace, strength N, \
                  place [on|off|toggle]",
                 "phosphor ctl float toggle",
             )

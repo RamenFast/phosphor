@@ -1208,10 +1208,11 @@ impl SettingsView<'_> {
         }).changed() {
             self.actions.push(UiAction::FloatTuning { moved: false });
         }
-        const BACKINGS: [&str; 3] = ["off", "vignette", "solid"];
+        const BACKINGS: [&str; 4] = ["off", "vignette", "solid", "trace"];
         let backing = BACKINGS.iter().position(|b| *b == self.settings.float_backing);
         if let Some(choice) = field_row(ui, &palette, "Backing", |ui| {
-            segmented(ui, &palette, &["Off", "Vignette", "Solid"], backing)
+            // four cells: the vignette reads "Soft" (a soft-edged dark square)
+            segmented(ui, &palette, &["Off", "Soft", "Solid", "Trace"], backing)
         }) {
             self.settings.float_backing = BACKINGS[choice].into();
             self.actions.push(UiAction::FloatTuning { moved: false });
@@ -1877,7 +1878,7 @@ pub(crate) mod tests {
         }
         // every segmented cell reads whole
         for cell in ["Auto-hide", "Always", "Off", "FPS", "All", "XL", "TL", "BR",
-                     "Vignette", "Solid", "Auto"] {
+                     "Soft", "Solid", "Trace", "Auto"] {
             assert!(texts.iter().any(|t| t.text == cell && !t.elided),
                     "the cell `{cell}` whole");
         }

@@ -732,11 +732,11 @@ impl Shell {
         if menu_row(ui, look, "Beam", Slot::Page(&beam), false).clicked() {
             out.go = Some(MenuPage::Beam);
         }
-        const BACKINGS: [&str; 3] = ["off", "vignette", "solid"];
+        const BACKINGS: [&str; 4] = ["off", "vignette", "solid", "trace"];
         let backing = BACKINGS.iter()
             .position(|name| *name == self.settings.float_backing);
         if let Some(choice) = segmented(
-            ui, look, "Backing", &["Off", "Vignette", "Solid"], backing)
+            ui, look, "Backing", &["Off", "Soft", "Solid", "Trace"], backing)
         {
             self.settings.float_backing = BACKINGS[choice].to_string();
             self.actions.push(UiAction::SaveSettings);

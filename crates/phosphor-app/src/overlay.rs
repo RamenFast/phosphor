@@ -949,6 +949,7 @@ pub(crate) fn look_of(backing: &str, strength: f32) -> (f32, f32) {
     match backing {
         "off" => (1.0, 0.0),
         "solid" => (3.0, strength.clamp(0.0, 1.0)),
+        "trace" => (4.0, strength.clamp(0.0, 1.0)),
         _ => (2.0, strength.clamp(0.0, 1.0)),
     }
 }
@@ -1226,6 +1227,7 @@ mod tests {
     fn a_backing_name_becomes_a_look() {
         assert_eq!(look_of("off", 0.45), (1.0, 0.0));
         assert_eq!(look_of("vignette", 0.45), (2.0, 0.45));
+        assert_eq!(look_of("trace", 0.45), (4.0, 0.45));
         assert_eq!(look_of("solid", 7.0), (3.0, 1.0));
         assert_eq!(look_of("fog", 0.3), (2.0, 0.3));
     }
@@ -1237,7 +1239,8 @@ mod tests {
         }
         for name in crate::protocol::FLOAT_BACKINGS {
             // a known name is never the fallback by accident
-            assert_eq!(look_of(name, 0.5).0, match name { "off" => 1.0, "solid" => 3.0, _ => 2.0 });
+            assert_eq!(look_of(name, 0.5).0,
+                       match name { "off" => 1.0, "solid" => 3.0, "trace" => 4.0, _ => 2.0 });
         }
     }
 

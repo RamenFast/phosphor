@@ -74,7 +74,8 @@ installs and activates it.
 	over everything, a fullscreen game included, without taking
 	clicks or focus (Wayland compositors with wlr-layer-shell;
 	needs Vulkan). Bare *float* reports it; *corner*, *size*,
-	*opacity*, *inset*, *backing* and *strength* shape it.
+	*opacity*, *inset*, *backing* (*off*, *vignette*, *solid*, *trace*: dark
+	only near the beam) and *strength* shape it.
 	*float place* *on*|*off*|*toggle* puts it in the hand: a clear
 	sheet over the output takes the keyboard (a game lets the pointer
 	go) and every click; a drag moves the float, an edge or the wheel

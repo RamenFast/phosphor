@@ -671,3 +671,21 @@ Measured on the stage (window 1100x700, gain set by hand, auto off, grid on; ver
 - old law, gain 1.5 and gain 3.0: the same lines, 117-118 px apart; the trace would have doubled inside the same cells.
 - new law, gain 1.5: 117-118 px apart; gain 3.0: 235 px apart, exactly double. Looked at side by side: square cells on the axes.
 Stage settings put back after (gain 6, auto, grid off).
+
+## The float's Trace backing (2026-12-08 14:02-14:07 PST)
+
+Ben, 12-08: 「I'd prefer an option to have it purely be the scope being drawn in the overlay, what it looks like rn is a blend of amoled and
+glass ... Or perhaps adaptive darkness so that the beam "forges it's own path" of darkness behind the scope if needed, to avoid other parts
+of the UI being darkened w/o necessity.」 "Off" already is the beam alone; the new fourth backing, `trace`, is the adaptive dark.
+
+The shader spreads the beam's glow over a disk 4.5 % of the float's side (four rings of twelve taps, nearer rings weighing more) and dims
+only there; the vignette's radial edge still fades it at the square's border. Offscreen GPU (radv), a line across a 200 px square at
+strength 0.8: on the line alpha > 200; 4 px beside it darker than 7 px beside it, both above 10; 60 px off the line and 25 px past its end 0,
+where the vignette dims to more than 150 (`the_trace_backing_darkens_only_near_the_trace`). Looked at over a busy background with a HUD
+line, three shader versions (hard band → softer weights → four rings); the fourth-ring version shipped
+(archive/🏮Nexus/2026-12-08/phosphor-float-trace-backing/). Four cells did not fit the settings drawer: the drawer's own test caught
+`Vign…` and then `Shad…` cut, so the cells read Off · Soft · Solid · Trace (the setting names stay off/vignette/solid, plus trace); the
+mini's right-click sheet at 314 px shows all four whole (looked at). `ctl float backing trace` answers `backing: trace`; a bad name lists
+the four.
+
+Not seen: the float over a real game with music (the stage plays only a silent track, so its float has no beam to shadow).

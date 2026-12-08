@@ -194,6 +194,11 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
   Vulkan; elsewhere P says why it can't. On X11, P pins the window
   above instead. The float is measured from the screen's edges; a
   panel's reserved space does not push it.
+- **The float's backing** (settings, or the mini's right-click sheet):
+  Off is the beam alone; Soft dims a soft-edged square behind it;
+  Solid dims all of it; Trace (4.12) dims only near the beam, so the
+  dark follows the shape and the rest of the screen stays as it is.
+  Strength sets how dark.
 - **Placing the float** (4.10): `phosphor ctl float place` (or a key
   bound to it) puts the float in your hand. For that moment it takes
   the keyboard, so a game holding the pointer lets it go, and a clear
@@ -281,7 +286,7 @@ One binary, station-grade: JSON everywhere, exit codes `0` ok ·
   volume mode theme ui capture target open raise float snapshot clip quit`;
   `float on|off|toggle` hangs the scope over everything, a fullscreen
   game included, without taking clicks or focus (`float corner br`,
-  `size 320`, `opacity 0.7`, `inset 24 96`, `backing off|vignette|solid`,
+  `size 320`, `opacity 0.7`, `inset 24 96`, `backing off|vignette|solid|trace`,
   `strength 0.5`; bare `float` reads its state; `float place
   on|off|toggle` puts it in the hand, above);
   `target mix:app:a+app:b` folds apps; `snapshot`/`clip` replies wait

@@ -158,6 +158,37 @@ fn srgb_to_linear(encoded: vec3f) -> vec3f {
     return pow(max(encoded, vec3f(0.0)), vec3f(2.2));
 }
 
+// The beam's glow at a scope pixel (one sample of the supersampled
+// energy is enough for a shadow), 0..1 on the phosphor curve.
+fn glow_at(at: vec2f) -> f32 {
+    let step = max(composite.supersample, 1);
+    let size = vec2f(textureDimensions(composite_energy)) / f32(step);
+    let pixel = vec2i(clamp(at, vec2f(0.0), size - 1.0)) * step;
+    return 1.0 - exp(-0.7 * textureLoad(composite_energy, pixel, 0).g);
+}
+
+// The float's shadow (Ben, 2026-12-08: "adaptive darkness so that the beam
+// 'forges it's own path' of darkness behind the scope if needed, to avoid
+// other parts of the UI being darkened w/o necessity"): the glow spread
+// over a disk 4.5 % of the side across, four rings of twelve taps turned
+// against each other and weighed down with distance, so the dark is only
+// where the light is near and it fades out instead of ending in a line.
+fn shadow_at(local: vec2f) -> f32 {
+    let reach = max(composite.viewport.x, composite.viewport.y) * 0.045;
+    var most = glow_at(local);
+    for (var ring = 1; ring <= 4; ring++) {
+        let radius = reach * f32(ring) / 4.0;
+        // nearer light darkens more: the dark thins out to nothing
+        let weight = 1.0 - 0.25 * f32(ring - 1);
+        for (var k = 0; k < 12; k++) {
+            let angle = (f32(k) + 0.25 * f32(ring)) * 0.5235988;
+            let at = local + radius * vec2f(cos(angle), sin(angle));
+            most = max(most, glow_at(at) * weight);
+        }
+    }
+    return smoothstep(0.0, 0.7, most);
+}
+
 @fragment
 fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
     // local scope pixels: identical to position.xy offscreen (origin 0)
@@ -226,7 +257,9 @@ fn composite_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
         var veil = 0.0;
         // the beam fades before the square ends: no cut line in the air
         var edge = 1.0 - smoothstep(0.80, 1.0, radius);
-        if composite.float_look > 2.5 {
+        if composite.float_look > 3.5 {
+            veil = composite.scope_alpha * shadow_at(local) * edge;
+        } else if composite.float_look > 2.5 {
             veil = composite.scope_alpha;
             edge = 1.0;
         } else if composite.float_look > 1.5 {

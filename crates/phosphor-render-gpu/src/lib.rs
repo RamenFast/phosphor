@@ -66,7 +66,8 @@ pub struct GpuRenderer {
     pub scope_alpha: f32,
     /// The float's look, set by the caller around its own composite: 0 a
     /// window (bytes unchanged), 1 float with no backing, 2 vignette,
-    /// 3 solid. `scope_alpha` is then the backing's strength.
+    /// 3 solid, 4 trace (dark only near the trace). `scope_alpha` is then
+    /// the backing's strength.
     pub float_look: f32,
     /// The whole float's opacity, 0..1. Read only when `float_look` > 0.
     pub float_opacity: f32,
@@ -1141,5 +1142,37 @@ mod tests {
         assert_eq!(&after[26..], &before[26..]);
         assert_eq!(float_bytes(&after).len(), 112);
         assert_eq!(gpu.composite_uniforms.size(), 112);
+    }
+
+    #[test]
+    fn the_trace_backing_darkens_only_near_the_trace() {
+        let mut gpu = GpuRenderer::new_offscreen(200, 200, 1)
+            .expect("the float's shadow needs an offscreen GPU");
+        gpu.theme = Theme {
+            beam_color: [0.42, 1.0, 0.55],
+            flash_color: [0.8, 1.0, 0.85],
+            grid_color: [0.35, 1.0, 0.45],
+            background_color: [0.0, 0.0, 0.0],
+        };
+        gpu.grid_enabled = false;
+        gpu.advance(&[[40.0, 100.0, 160.0, 100.0, 0.8]]);
+        gpu.scope_alpha = 0.8;
+        gpu.float_opacity = 1.0;
+        let alpha = |bytes: &[u8], x: usize, y: usize| bytes[(y * 200 + x) * 4 + 3];
+        gpu.float_look = 4.0;
+        let shadow = gpu.composite_and_read();
+        gpu.float_look = 2.0;
+        let vignette = gpu.composite_and_read();
+        // on the trace: the light itself
+        assert!(alpha(&shadow, 100, 100) > 200, "on {}", alpha(&shadow, 100, 100));
+        // beside it, inside the shadow's reach (9 px): dark, thinning out
+        let (near, beside) = (alpha(&shadow, 100, 104), alpha(&shadow, 100, 107));
+        assert!(near > beside && beside > 10, "near {near} beside {beside}");
+        // far from it: nothing at all, where the vignette dims
+        assert_eq!(alpha(&shadow, 100, 40), 0);
+        assert_eq!(alpha(&shadow, 100, 160), 0);
+        assert!(alpha(&vignette, 100, 40) > 150, "vignette {}", alpha(&vignette, 100, 40));
+        // past the line's end the dark ends too
+        assert_eq!(alpha(&shadow, 185, 100), 0);
     }
 }
