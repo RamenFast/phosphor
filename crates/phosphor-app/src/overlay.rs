@@ -121,6 +121,8 @@ struct Signals {
     height: AtomicU32,
     closed: AtomicBool,
     quit: AtomicBool,
+    /// refresh of the output the surface is on, in mHz; 0 until it enters one
+    refresh_mhz: AtomicU32,
 }
 
 /// The dispatch thread's state: it answers the protocol and raises signals.
@@ -129,6 +131,20 @@ struct Wire {
     output_state: OutputState,
     signals: Arc<Signals>,
     wake: Box<dyn Fn() + Send>,
+    /// the output the surface last entered
+    entered: Option<wl_output::WlOutput>,
+}
+
+impl Wire {
+    fn note_refresh(&self) {
+        let mode = self.entered.as_ref()
+            .and_then(|output| self.output_state.info(output))
+            .and_then(|info| info.modes.into_iter().find(|mode| mode.current));
+        if let Some(mode) = mode {
+            self.signals.refresh_mhz
+                .store(mode.refresh_rate.max(0) as u32, Ordering::Release);
+        }
+    }
 }
 
 /// User data of the `wl_display.sync` that unblocks the thread at teardown.
@@ -252,6 +268,7 @@ impl Overlay {
             output_state: OutputState::new(&globals, &queue_handle),
             signals: signals.clone(),
             wake,
+            entered: None,
         };
         let thread = std::thread::Builder::new()
             .name("phosphor-float".into())
@@ -288,6 +305,14 @@ impl Overlay {
 
     pub(crate) fn place(&self) -> Place {
         self.place
+    }
+
+    /// Refresh of the output the float is on, once the compositor has said.
+    pub(crate) fn refresh_hz(&self) -> Option<f64> {
+        match self.signals.refresh_mhz.load(Ordering::Acquire) {
+            0 => None,
+            millihertz => Some(f64::from(millihertz) / 1000.0),
+        }
     }
 
     pub(crate) fn format(&self) -> wgpu::TextureFormat {
@@ -398,7 +423,10 @@ impl CompositorHandler for Wire {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
+        self.entered = Some(output.clone());
+        self.note_refresh();
+    }
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
 
@@ -407,7 +435,11 @@ impl OutputHandler for Wire {
         &mut self.output_state
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        if self.entered.as_ref() == Some(&output) {
+            self.note_refresh();
+        }
+    }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
 }
 

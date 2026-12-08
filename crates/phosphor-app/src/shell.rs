@@ -45,6 +45,20 @@ fn filter_global_space(events: &mut Vec<egui::Event>, editing: bool) {
 /// loop ticks itself (three frames at 60 Hz).
 const COVERED_WAKE: Duration = Duration::from_millis(50);
 
+/// The float's cadence: the refresh of the output it is on (else the main
+/// window's monitor, else 60), held under the user's cap. Never uncapped and
+/// never above its own output: every float frame is taken from a game.
+fn float_cadence(max_fps: i64, own_hz: Option<f64>, monitor_hz: f64) -> f64 {
+    let panel = own_hz.filter(|hz| *hz > 0.0)
+        .or((monitor_hz > 0.0).then_some(monitor_hz));
+    match (max_fps > 0, panel) {
+        (true, Some(panel)) => (max_fps as f64).min(panel),
+        (true, None) => max_fps as f64,
+        (false, Some(panel)) => panel,
+        (false, None) => 60.0,
+    }
+}
+
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -2973,14 +2987,8 @@ impl Shell {
     /// The float's cadence: the user's cap, else the monitor's refresh,
     /// else 60. Never uncapped: every float frame is taken from a game.
     fn float_hz(&self) -> f64 {
-        let cap = self.cap_hz();
-        if cap > 0.0 {
-            cap
-        } else if self.monitor_hz > 0.0 {
-            self.monitor_hz
-        } else {
-            60.0
-        }
+        let own = self.float.as_ref().and_then(|float| float.refresh_hz());
+        float_cadence(self.settings.max_fps, own, self.monitor_hz)
     }
 
     /// The earliest the float may tick again. The deadline path has no
@@ -4931,7 +4939,23 @@ pub fn run(arguments: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{mini_resize_zone, select_surface_format, workarea_cache_fresh};
+    use super::{float_cadence, mini_resize_zone, select_surface_format, workarea_cache_fresh};
+
+    #[test]
+    fn float_cadence_follows_its_own_output_under_the_cap() {
+        // monitor setting (0) and uncapped (-1): the float's output decides
+        assert_eq!(float_cadence(0, Some(165.0), 60.0), 165.0);
+        assert_eq!(float_cadence(-1, Some(165.0), 0.0), 165.0);
+        // launched under a fullscreen window: the main window never said
+        assert_eq!(float_cadence(0, Some(165.0), 0.0), 165.0);
+        // before the float has entered an output: the main window's monitor
+        assert_eq!(float_cadence(0, None, 144.0), 144.0);
+        assert_eq!(float_cadence(0, None, 0.0), 60.0);
+        // a cap holds, and never lifts the float above its own panel
+        assert_eq!(float_cadence(60, Some(165.0), 165.0), 60.0);
+        assert_eq!(float_cadence(165, Some(60.0), 165.0), 60.0);
+        assert_eq!(float_cadence(165, None, 0.0), 165.0);
+    }
     use std::time::Duration;
     use winit::window::ResizeDirection as R;
 
