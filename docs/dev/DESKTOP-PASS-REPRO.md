@@ -481,3 +481,30 @@ Noticed, not changed:
 - The track is still named twice: the now-playing card at the scope's top left and the rail. It stayed on screen after `ctl stop` in one shot.
 - A small beam-coloured mark at the window's left edge on the rail's top line at 0:00: the seek handle, half outside.
 - `ctl float` with no argument turns the float on; it does not toggle.
+
+## Strip and rail, the second look (2026-12-08 01:52-02:01 PST)
+
+Same stage, worktree build of d557bff, then of e373ff5 from 01:58. `long.flac` is silent; nothing here made a sound.
+
+Measured:
+- Strip: 35 rows of fill and one divider row = 36 (column at window x 830, rows 202-237). Rail: 40 rows (858-897), the top two are the seek line.
+- LIVE lamp with no track: a click lights it in the beam colour and one capture stream appears (pactl source-outputs 1 -> 2); a second click puts both back.
+- LIVE lamp with a track loaded, before e373ff5: the click played the track and the lamp stayed dark (the v3 Space law behind a lamp that says LIVE). Fixed in e373ff5; its four states are in that commit's body.
+- Seek line: a click at x 800 moves the played part to 801 of 1096; a held drag 200 -> 400 follows the pointer (402 while held, 401 after release); from 0:00 a drag to 198 lands on 199.
+- Rail buttons: play uncorks and corks the track (pactl `Corked`), shuffle changes its drawing, repeat goes through three drawings and returns to the first, playlist opens the old docked panel on the left between strip and rail.
+- Mode chip at 168 px read `Ring · oscil…`; at 224 px (e373ff5) it reads `MODE Ring · oscillogram`.
+
+Looked at:
+- Source list: OUTPUTS and MICROPHONES heads, rows `OUT · …` and `IN · …`, then `Mix several apps…` and `Re-scan devices and apps`. Mode list: 11 rows, the current one washed and framed (the 2 px bar is item 21's rest).
+- 800 wide: the strip cuts the BEAM chip (`BEA`); the rail fits. 520 wide: the readout chips are gone and the mode chip is cut mid-name; the rail keeps transport, `A very…`, time, VOL and its four buttons. Nothing overlaps; item 27 has to make these classes on purpose.
+- Compose (D): `draw a shape on the scope — release to hear it` at the centre of the empty scope. Esc left compose and the window stayed.
+
+Corrections to the first look:
+- The beam-coloured mark at the rail's left edge is the theme's vine (a leaf and a flower on the window's side edges), not the seek handle. The handle at 0:00 sits wholly inside, at window x 4-10.
+- For held drags the stage's input tool wants `bdown 272` / `bup 272`; `down 272` is a keyboard key and did nothing.
+
+Found, not fixed yet:
+- Snapshot while the scope is asleep (no track, no capture): the PNG is written, but the loop is not woken when the export thread lands. `ctl snapshot` timed out after 10 s with the file on disk, the next one answered `export already running`, and the `saved …` toast has nothing to paint it. The export poll (shell.rs, `// ---- export results ----`) is unchanged since 4.8.0, so this is likely older than the strip; not tried on 4.8.0.
+
+Not seen:
+- A toast on screen (the one tried was the snapshot's, lost to the bug above); chips dragged or scrolled; a stroke drawn in compose (it plays sound); the vacuum toggle (it acts on the real audio graph); an external player's rail; the mini and the float against 4.8.0 by eye.
