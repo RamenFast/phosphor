@@ -336,6 +336,13 @@ impl Shell {
             // the same as the strip's chip: the Mix row opens the mixer
             self.mix_panel_open = true;
         }
+        if out.manual {
+            // the right drawer turns to the manual (the one asked last)
+            self.manual_open = true;
+        }
+        if out.keys {
+            self.keys_card_open = true;
+        }
         if out.undo && let Some(previous) = self.appearance_undo.pop() {
             self.appearance_redo.push(self.appearance_state());
             self.apply_appearance_state(previous);

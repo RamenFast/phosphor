@@ -59,7 +59,7 @@ pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
 ];
 
 /// The foot's words: where the rest is.
-pub(crate) const FOOT_TEXT: &str = "The manual: the book in the strip ›";
+pub(crate) const FOOT_TEXT: &str = "Open the manual ›";
 
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct CardOut {
@@ -237,7 +237,8 @@ mod tests {
                 }
             }
             assert_eq!(at("snapshot").left(), action_x);
-            assert!(texts.iter().any(|t| t.text.contains("manual")), "the foot");
+            assert!(texts.iter().any(|t| t.text == "Open the manual ›"),
+                    "the foot asks for no book, a narrow strip has none");
         }
     }
 

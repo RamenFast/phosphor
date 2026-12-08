@@ -249,20 +249,51 @@ fn toggle_cell(ui: &mut Ui, palette: &Palette, text: &str, on: bool) -> Response
     response
 }
 
-/// The drawer's foot (design 3.10): the version and where the manual
-/// is, in the label style, `FOOT_GAP` below the last row.
-fn foot(ui: &mut Ui, palette: &Palette) {
+/// The drawer's foot (design 3.10): the version, then two links, in
+/// the label style, `FOOT_GAP` below the last row. `manual` opens the
+/// manual drawer, `keys ?` the keys card.
+fn foot(ui: &mut Ui, palette: &Palette, out: &mut DrawerOut) {
     ui.add_space(FOOT_GAP);
-    let text = foot_text();
-    let galley = ui.painter().layout_job(label_job(&text, palette.ink_2));
-    let (rect, _) = ui.allocate_exact_size(vec2(FIELD_WIDTH, galley.size().y),
-                                           Sense::hover());
-    ui.painter().galley(rect.min, galley, palette.ink_2);
-    ui.add_space(INSET);
+    let top = ui.cursor().top();
+    let mut x = ui.cursor().left();
+    let mut height: f32 = 0.0;
+    for (i, part) in FOOT_PARTS.iter().enumerate() {
+        let link = i % 2 == 1;
+        let color = if link { palette.accent } else { palette.ink_2 };
+        let galley = ui.painter().layout_job(label_job(part, color));
+        let size = galley.size();
+        let text = Rect::from_min_size(pos2(x, top), size);
+        height = height.max(size.y);
+        if link {
+            // the hit area is FOOT_HIT tall about the words, so a
+            // finger finds it; it reaches into the gap above
+            let hit = text.expand2(vec2(2.0, ((FOOT_HIT - size.y) / 2.0).max(0.0)));
+            let response = ui.interact(hit, Id::new(("settings-foot", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::labeled(
+                egui::WidgetType::Link, true, part.to_uppercase()));
+            if response.clicked() {
+                if i == 1 { out.manual = true } else { out.keys = true }
+            }
+        }
+        ui.painter().galley(text.min, galley, color);
+        x += size.x;
+    }
+    ui.allocate_exact_size(vec2(FIELD_WIDTH, height), Sense::hover());
+    ui.add_space(INSET.max((FOOT_HIT - height) / 2.0));
 }
 
+/// The least height of a foot link's hit area.
+pub(crate) const FOOT_HIT: f32 = 24.0;
+
+/// The foot in its parts: plain, link, plain, link.
+const FOOT_PARTS: [&str; 4] = [
+    concat!("Phosphor ", env!("CARGO_PKG_VERSION"), " · "), "manual", " · ", "keys ?",
+];
+
+#[cfg(test)]
 pub(crate) fn foot_text() -> String {
-    format!("phosphor {} · manual", env!("CARGO_PKG_VERSION"))
+    FOOT_PARTS.concat()
 }
 
 /// A toggle in the control column: the box alone, its name is the
@@ -395,6 +426,10 @@ pub(crate) struct DrawerOut {
     pub appearance_before: Option<AppearanceState>,
     /// the Source list's Mix row was picked: the shell opens the mixer
     pub mix: bool,
+    /// the foot's `manual` was clicked: the shell opens the manual
+    pub manual: bool,
+    /// the foot's `keys ?` was clicked: the shell opens the keys card
+    pub keys: bool,
 }
 
 /// The settings drawer's view of the world.
@@ -799,7 +834,7 @@ impl SettingsView<'_> {
             self.signal(ui);
             self.window(ui);
             self.engine(ui);
-            foot(ui, &palette);
+            foot(ui, &palette, &mut self.out);
         });
     }
 
@@ -1708,8 +1743,11 @@ pub(crate) mod tests {
         assert_eq!(frame.drawer.width(), DRAWER_WIDTH, "the drawer is 320 wide");
         let column = frame.drawer.left() + INSET + LABEL_WIDTH + COLUMN_GAP;
         assert_eq!(column - frame.drawer.left(), 132.0);
+        // the foot's two links are no field rows
+        let links = [Id::new(("settings-foot", 1)), Id::new(("settings-foot", 3))];
         let rows: Vec<_> = frame.controls.iter()
-            .filter(|w| w.rect.top() >= frame.drawer.top() + HEAD_HEIGHT)
+            .filter(|w| w.rect.top() >= frame.drawer.top() + HEAD_HEIGHT
+                    && !links.contains(&w.id))
             .collect();
         assert!(rows.len() >= 30, "the rows are laid out: {}", rows.len());
         let mut lefts: std::collections::BTreeMap<i32, f32> = Default::default();
@@ -2155,14 +2193,69 @@ pub(crate) mod tests {
         let mut settings = every_row();
         let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
         let texts = painted_text(&frame.output);
-        let want = format!("PHOSPHOR {} · MANUAL", env!("CARGO_PKG_VERSION"));
+        let want = format!("PHOSPHOR {} · ", env!("CARGO_PKG_VERSION"));
         let foot = texts.iter().find(|t| t.text == want).expect("the foot");
         assert_eq!(foot.rect.left(), frame.drawer.left() + INSET);
+        let mut line: Vec<_> = texts.iter()
+            .filter(|t| (t.rect.top() - foot.rect.top()).abs() < 0.5).collect();
+        line.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+        let read: String = line.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(read, format!("PHOSPHOR {} · MANUAL · KEYS ?",
+                                 env!("CARGO_PKG_VERSION")));
+        assert_eq!(read, foot_text().to_uppercase());
+        // the rows above the foot (the foot's own links lie on it)
         let last = frame.controls.iter().map(|w| w.rect.bottom())
+            .filter(|b| *b < foot.rect.top())
             .fold(f32::MIN, f32::max);
         assert!((foot.rect.top() - last - FOOT_GAP).abs() < 0.5,
                 "12 under the last row: {} {last}", foot.rect.top());
         assert!(foot.rect.height() < 16.0, "label style, 11 px: {:?}", foot.rect);
+    }
+
+    /// F3 of the 4.9 look: the foot's `manual` and `keys ?` are links,
+    /// each a click target at least `FOOT_HIT` tall with a pointing
+    /// hand, at the widest drawer and the narrowest; the version is not.
+    #[test]
+    fn the_foot_links_open_the_manual_and_the_keys_card() {
+        for width in [1100.0, 320.0] {
+            let ctx = context();
+            let mut settings = every_row();
+            let frame = settled_settings(&ctx, input(width, 1600.0), &mut settings);
+            let texts = painted_text(&frame.output);
+            let find = |want: &str| texts.iter().find(|t| t.text == want)
+                .unwrap_or_else(|| panic!("`{want}` at {width}")).rect;
+            let (manual, keys) = (find("MANUAL"), find("KEYS ?"));
+            assert!(keys.right() <= frame.drawer.right() - INSET,
+                    "the foot fits at {width}: {keys:?}");
+            let click = |at: egui::Pos2, settings: &mut Settings| {
+                let mut raw = input(width, 1600.0);
+                raw.events = vec![egui::Event::PointerMoved(at)];
+                let hovered = settings_frame(&ctx, raw.clone(), settings);
+                for pressed in [true, false] {
+                    raw.events = vec![egui::Event::PointerButton {
+                        pos: at, button: egui::PointerButton::Primary, pressed,
+                        modifiers: Default::default(),
+                    }];
+                    let frame = settings_frame(&ctx, raw.clone(), settings);
+                    if !pressed {
+                        return (frame.out.manual, frame.out.keys,
+                                hovered.output.platform_output.cursor_icon);
+                    }
+                }
+                unreachable!()
+            };
+            let reach = FOOT_HIT / 2.0 - 1.0;
+            for dy in [-reach, 0.0, reach] {
+                let (m, k, cursor) = click(manual.center() + vec2(0.0, dy), &mut settings);
+                assert_eq!((m, k), (true, false), "manual at {width}, dy {dy}");
+                assert_eq!(cursor, egui::CursorIcon::PointingHand);
+                let (m, k, cursor) = click(keys.center() + vec2(0.0, dy), &mut settings);
+                assert_eq!((m, k), (false, true), "keys at {width}, dy {dy}");
+                assert_eq!(cursor, egui::CursorIcon::PointingHand);
+            }
+            let version = pos2(frame.drawer.left() + INSET + 8.0, manual.center().y);
+            assert!(!click(version, &mut settings).0, "the version is no link");
+        }
     }
 
     /// One pass of the window with the drawers asked for, over a central
