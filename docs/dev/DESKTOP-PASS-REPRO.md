@@ -651,3 +651,10 @@ Seen on the stage (worktree build, headless SwayFX with his Phosphor rule `float
 - Quit while the mini: no core (phosphor dumps 31 → 31 over four quits).
 
 Not seen: XWayland (the mini finds itself in the tree by pid, and an X11 window's pid there is Xwayland's word for it), Ben's desk, a Super+drag move (Sway's own; the mini gets no word of it).
+
+## The 4.11.0 package (2026-12-08 13:55-13:56 PST)
+
+`packaging/dist/phosphor_4.11.0_amd64.deb` at 29cf349 (Version 4.11.0, sha256 8c49418c…). Its binary on the stage: `--version` 4.11.0;
+M → `border none`, probe `sway_border_off: true`; set with the pointer away 0, the pointer on it 80 (the glow); M → `pixel` 2; float on →
+`phosphor-float`, off; 165.0 fps; quit, phosphor dumps 31 → 31. Installed by `dpkg -i` 13:56:18; `/usr/bin/phosphor` sha256 cf1d786d… ==
+the smoked binary. No Phosphor of Ben's was running.
