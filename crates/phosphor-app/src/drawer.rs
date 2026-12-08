@@ -54,16 +54,24 @@ pub(crate) const SCOPE_RATE_CHOICES: [(u32, &str); 4] = [
     (384_000, "Extreme · 384 kHz"),
 ];
 
-const GPU_QUALITY_CHOICES: [(u32, &str); 3] = [
-    (1, "Standard"),
-    (2, "High · 2× supersampled"),
-    (3, "Ultra · 3× supersampled"),
+/// (value, the closed combo's text, the open list's text): the closed
+/// text fits the 176 px control whole, the list keeps the long one.
+const GPU_QUALITY_CHOICES: [(u32, &str, &str); 3] = [
+    (1, "Standard", "Standard"),
+    (2, "High · 2×", "High · 2× supersampled"),
+    (3, "Ultra · 3×", "Ultra · 3× supersampled"),
+];
+
+/// (renderer id, closed text, list text), as the GPU quality's.
+const RENDERER_CHOICES: [(&str, &str, &str); 2] = [
+    ("gl", "GPU · CRT beam", "GPU · CRT beam (recommended)"),
+    ("cairo", "CPU · cairo", "CPU · cairo"),
 ];
 
 const CPU_RESOLUTION_CHOICES: [(f32, &str); 3] = [
     (1.0, "Full resolution"),
-    (0.75, "Balanced · 75%"),
-    (0.5, "Fast · 50%"),
+    (0.75, "Balanced · 75 %"),
+    (0.5, "Fast · 50 %"),
 ];
 
 // -1 = Uncapped (new in v4); 0 = Monitor (v3 meaning); a v3 loading
@@ -244,7 +252,7 @@ fn toggle_cell(ui: &mut Ui, palette: &Palette, text: &str, on: bool) -> Response
 /// The drawer's foot (design 3.10): the version and where the manual
 /// is, in the label style, `FOOT_GAP` below the last row.
 fn foot(ui: &mut Ui, palette: &Palette) {
-    ui.add_space(FOOT_GAP - ITEM_GAP);
+    ui.add_space(FOOT_GAP);
     let text = foot_text();
     let galley = ui.painter().layout_job(label_job(&text, palette.ink_2));
     let (rect, _) = ui.allocate_exact_size(vec2(FIELD_WIDTH, galley.size().y),
@@ -258,9 +266,55 @@ pub(crate) fn foot_text() -> String {
 }
 
 /// A toggle in the control column: the box alone, its name is the
-/// row's label.
+/// row's label. egui's checkbox lays its box out inside an atom frame
+/// a few px in from its rect; this one paints the box from the
+/// column's own left edge, where every other control starts.
 pub(crate) fn field_check(ui: &mut Ui, value: &mut bool) -> Response {
-    ui.checkbox(value, "")
+    let (rect, mut response) = ui.allocate_exact_size(vec2(CONTROL, CONTROL),
+                                                      Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    let on = *value;
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::Checkbox, ui.is_enabled(), on, ""));
+    if ui.is_rect_visible(rect) {
+        let visuals = *ui.style().interact(&response);
+        let size = ui.spacing().icon_width;
+        let check_box = Rect::from_min_size(
+            pos2(rect.left(), (rect.center().y - size / 2.0).round()), vec2(size, size));
+        ui.painter().rect(check_box, visuals.corner_radius, visuals.bg_fill,
+                          visuals.bg_stroke, egui::StrokeKind::Inside);
+        if on {
+            let mark = Rect::from_center_size(check_box.center(),
+                                              egui::Vec2::splat(ui.spacing().icon_width_inner));
+            ui.painter().add(egui::Shape::line(vec![
+                pos2(mark.left(), mark.center().y),
+                pos2(mark.center().x, mark.bottom()),
+                pos2(mark.right(), mark.top()),
+            ], visuals.fg_stroke));
+        }
+    }
+    response
+}
+
+/// A fraction as the drawer's percent: `30 %`, one format for every
+/// percent row.
+pub(crate) fn percent(value: f64) -> String {
+    format!("{:.0} %", value * 100.0)
+}
+
+/// The drawer's scroll bar (item 29): thin, in the 12 px right margin,
+/// `SCROLL_CLEAR` px clear of the control column's right edge even at
+/// its hovered width.
+pub(crate) const SCROLL_CLEAR: f32 = 5.0;
+pub(crate) fn drawer_scroll_style() -> egui::style::ScrollStyle {
+    let mut style = egui::style::ScrollStyle::floating();
+    style.bar_outer_margin = 2.0;
+    style.bar_width = INSET - SCROLL_CLEAR - style.bar_outer_margin;
+    style.floating_width = 2.0;
+    style
 }
 
 /// A section head (design 3.3, label style): 8 px over it, a hairline
@@ -721,6 +775,13 @@ impl SettingsView<'_> {
         if drawer_head(&mut ui, &palette, "Settings", FIELD_WIDTH) {
             self.out.closed = true;
         }
+        // the scroll area reaches the drawer's right edge so its bar
+        // lies in the right margin, never on a control
+        let scroll = Rect::from_min_max(pos2(body.left(), ui.cursor().top()),
+                                        pos2(area.right(), area.bottom()));
+        let mut ui = ui.new_child(UiBuilder::new().id_salt("settings-scroll")
+            .max_rect(scroll).layout(Layout::top_down(Align::Min)));
+        ui.spacing_mut().scroll = drawer_scroll_style();
         egui::ScrollArea::vertical().auto_shrink([false, false])
             // a press on a rail is the rail's, never a scroll
             .scroll_source(egui::scroll_area::ScrollSource {
@@ -728,8 +789,8 @@ impl SettingsView<'_> {
                 ..Default::default()
             })
             .show(&mut ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, ITEM_GAP);
-            ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+            // field rows lie 28 apart (item 29): no gap between them
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             self.look(ui);
             self.signal(ui);
             self.window(ui);
@@ -1036,11 +1097,10 @@ impl SettingsView<'_> {
         let palette = self.palette;
         section_head(ui, &palette, "Engine");
         let cpu = self.settings.renderer == "cairo";
-        let renderer_label = if cpu { "CPU · cairo" } else { "GPU · CRT beam (recommended)" };
+        let renderer_label = RENDERER_CHOICES[usize::from(cpu)].1;
         field_row(ui, &palette, "Renderer", |ui| {
             field_combo(ui, "renderer", renderer_label, |ui| {
-                for (id, label) in [("gl", "GPU · CRT beam (recommended)"),
-                                    ("cairo", "CPU · cairo")] {
+                for (id, _, label) in RENDERER_CHOICES {
                     if ui.selectable_label(self.settings.renderer == id, label)
                         .clicked() && self.settings.renderer != id
                     {
@@ -1056,12 +1116,12 @@ impl SettingsView<'_> {
         });
         if !cpu {
             let quality_label = GPU_QUALITY_CHOICES.iter()
-                .find(|(v, _)| *v == self.settings.gl_supersample)
-                .map(|(_, l)| *l)
+                .find(|(v, _, _)| *v == self.settings.gl_supersample)
+                .map(|(_, closed, _)| *closed)
                 .unwrap_or("Standard");
             field_row(ui, &palette, "GPU quality", |ui| {
                 field_combo(ui, "gpu-quality", quality_label, |ui| {
-                    for (value, label) in GPU_QUALITY_CHOICES {
+                    for (value, _, label) in GPU_QUALITY_CHOICES {
                         if ui.selectable_label(
                             self.settings.gl_supersample == value, label).clicked()
                         {
@@ -1128,9 +1188,7 @@ impl SettingsView<'_> {
         if field_row(ui, &palette, "Glass tint", |ui| {
             field_rail_f32(ui, &palette, &mut tint,
                 Rail::new(0.0, 0.95).step(0.01),
-                |v| format!("{:.0}%", v * 100.0),
-                |s| s.trim().trim_end_matches('%').trim()
-                    .parse::<f64>().ok().map(|p| p / 100.0), text_ids)
+                percent, crate::controls::parse_percent, text_ids)
                 .on_hover_text(
                     "How dark the glass smokes the desktop behind the \
                      scope —\nfully clear on the left, nearly opaque on \
@@ -1718,6 +1776,144 @@ pub(crate) mod tests {
             .expect("Gain's rail, after the 44 px Auto cell");
         assert_eq!(gain.rect.left(), column + 44.0 + ITEM_GAP);
         value_beside(gain);
+    }
+
+    /// Every rect painted (filled or framed), and the clip it is cut by.
+    pub(crate) fn painted_rects(output: &egui::FullOutput) -> Vec<(Rect, Rect)> {
+        fn walk(shape: &egui::Shape, clip: Rect, out: &mut Vec<(Rect, Rect)>) {
+            match shape {
+                egui::Shape::Rect(rect) => out.push((rect.rect, clip)),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, clip, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, clipped.clip_rect, &mut out);
+        }
+        out
+    }
+
+    /// Item 29: field rows lie 28 apart inside a section, label centre
+    /// to label centre (the first pass had them 32 apart).
+    #[test]
+    fn field_rows_lie_28_apart() {
+        let ctx = context();
+        let mut settings = Settings::default();
+        let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+        let found = labels(&frame);
+        let centre = |name: &str| found.iter().find(|(t, _)| t == name)
+            .unwrap_or_else(|| panic!("the row `{name}`")).1.center().y;
+        for section in [&["Gain", "Glow", "Beam energy", "Focus", "Detail", "Kit"][..],
+                        &["Controls", "Track line", "Notifications", "Stats",
+                          "Mini size"][..]] {
+            for pair in section.windows(2) {
+                assert_eq!(centre(pair[1]) - centre(pair[0]), CONTROL,
+                           "{pair:?} lie 28 apart");
+            }
+        }
+    }
+
+    /// Item 29: a toggle's box starts at the control column's x, as
+    /// every other control does (egui's own checkbox put it 4 px in).
+    #[test]
+    fn a_toggle_box_starts_at_the_control_column() {
+        let ctx = context();
+        let mut settings = every_row();
+        settings.show_now_playing = true;
+        let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+        let column = frame.drawer.left() + INSET + LABEL_WIDTH + COLUMN_GAP;
+        let rects = painted_rects(&frame.output);
+        for name in ["Glass", "Grid", "Black ground", "Track line", "Notifications"] {
+            let row = labels(&frame).into_iter().find(|(t, _)| t == name)
+                .unwrap_or_else(|| panic!("the row `{name}`")).1;
+            let found = rects.iter().find(|(r, _)| (r.center().y - row.center().y).abs() < 1.0
+                    && (r.width() - r.height()).abs() < 0.01
+                    && (12.0..=20.0).contains(&r.width()))
+                .unwrap_or_else(|| panic!("`{name}`'s box"));
+            assert_eq!(found.0.left(), column, "`{name}`'s box at the column: {:?}",
+                       found.0);
+        }
+    }
+
+    /// Item 29: every percent reads one way, `30 %`, never `5%`.
+    #[test]
+    fn every_percent_reads_one_way() {
+        let ctx = context();
+        let mut settings = every_row();
+        settings.glass_tint = 0.05;
+        let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+        let texts = painted_text(&frame.output);
+        assert!(texts.iter().any(|t| t.text == "5 %"), "the glass tint reads `5 %`");
+        for text in texts.iter().filter(|t| frame.drawer.contains_rect(t.rect)) {
+            let glued = text.text.char_indices().any(|(at, c)| c == '%' && at > 0
+                && text.text[..at].ends_with(|d: char| d.is_ascii_digit()));
+            assert!(!glued, "`{}` glues its percent to the number", text.text);
+        }
+    }
+
+    /// Item 29: a combo's closed text fits the 176 px control whole, for
+    /// every choice of every combo in ENGINE and Detail.
+    #[test]
+    fn closed_combos_read_whole() {
+        let ctx = context();
+        let mut cases: Vec<Settings> = Vec::new();
+        for value in GPU_QUALITY_CHOICES.map(|choice| choice.0) {
+            cases.push(Settings { gl_supersample: value, ..Settings::default() });
+        }
+        for value in CPU_RESOLUTION_CHOICES.map(|choice| choice.0) {
+            cases.push(Settings { renderer: "cairo".into(), cairo_resolution: value,
+                                  ..Settings::default() });
+        }
+        for value in SCOPE_RATE_CHOICES.map(|choice| choice.0) {
+            cases.push(Settings { scope_sample_rate: value, ..Settings::default() });
+        }
+        for mut settings in cases {
+            let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+            let column = frame.drawer.left() + INSET + LABEL_WIDTH + COLUMN_GAP;
+            for text in painted_text(&frame.output).iter()
+                .filter(|t| frame.drawer.contains_rect(t.rect) && t.rect.left() >= column)
+            {
+                assert!(!text.elided, "`{}` is cut in its control", text.text);
+            }
+        }
+    }
+
+    /// Item 29: when the drawer scrolls, its bar lies in the right
+    /// margin, at least 4 px clear of every control, at every width
+    /// (the first pass drew it on the control column's right border).
+    #[test]
+    fn the_scroll_bar_lies_clear_of_the_controls() {
+        for width in [1100.0, 800.0, 520.0, 320.0] {
+            let ctx = context();
+            let mut settings = every_row();
+            let mut raw = input(width, 500.0);
+            raw.events.push(egui::Event::PointerMoved(pos2(width - 4.0, 250.0)));
+            let mut frame = settings_frame(&ctx, raw.clone(), &mut settings);
+            for _ in 0..40 {
+                frame = settings_frame(&ctx, raw.clone(), &mut settings);
+            }
+            let column = frame.drawer.left() + body_inset(frame.drawer.width())
+                + LABEL_WIDTH + COLUMN_GAP;
+            let right = column + CONTROL_WIDTH;
+            // the bar: a rect taller than any row and no wider than the
+            // margin, near the controls' right edge or past it
+            let beyond: Vec<Rect> = painted_rects(&frame.output).into_iter()
+                .map(|(rect, _)| rect)
+                .filter(|r| frame.drawer.contains_rect(*r)
+                        && r.width() <= INSET && r.height() > CONTROL
+                        && r.right() > right - INSET)
+                .collect();
+            assert!(!beyond.is_empty(), "at {width} the drawer scrolls and shows its bar");
+            for rect in beyond {
+                assert!(rect.left() >= right + 4.0,
+                        "at {width} {rect:?} is within 4 px of the controls' edge {right}");
+            }
+        }
     }
 
     /// The head's close button closes the drawer, and a toggle in a
