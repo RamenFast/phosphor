@@ -698,7 +698,6 @@ pub struct Shell {
     segments_per_second: f64,
     pub(crate) capture_on: bool,
     pub(crate) beam_source: BeamSource,
-    pub(crate) status_line: String,
 }
 
 impl Shell {
@@ -768,7 +767,12 @@ impl Shell {
             mix_panel_open: false,
             mix_selection: Default::default(),
             active_palette: crate::theme::palette("blossom"),
-            toast: None,
+            // a startup note (the unreadable-settings warning) holds at
+            // full strength for its first 3 s, so it is still there
+            // when the window maps, then fades like any toast
+            toast: (!initial_status.is_empty()).then(|| (
+                initial_status,
+                Instant::now() + std::time::Duration::from_secs(3))),
             kit_editor: None,
             postcard_dialog: None,
             cover_texture: None,
@@ -852,7 +856,6 @@ impl Shell {
             segments_per_second: 0.0,
             capture_on: false,
             beam_source: BeamSource::Silent,
-            status_line: initial_status,
         })
     }
 
@@ -1094,7 +1097,6 @@ impl Shell {
                 UiAction::CaptureOff => {
                     self.engine.stop_capture();
                     self.capture_on = false;
-                    self.status_line = "idle".into();
                     self.sync_beam_source(None);
                     self.wake_render_loop();
                 }
@@ -1121,12 +1123,9 @@ impl Shell {
                     }
                     if self.engine.start_capture(&combo_id) {
                         self.capture_on = true;
-                        self.status_line = format!("scoping {combo_id}");
                         self.sync_beam_source(Some(combo_id));
                     } else {
                         self.capture_on = false;
-                        self.status_line =
-                            format!("capture failed: {combo_id}");
                         self.toast_now(format!(
                             "couldn't scope {combo_id} — see terminal"));
                         self.sync_beam_source(None);
@@ -1155,13 +1154,11 @@ impl Shell {
                         self.beam_source = BeamSource::Mix {
                             combo_ids: combo_ids.clone(),
                         };
-                        self.status_line = format!(
-                            "mixing {connected} light streams");
+                        self.toast_now(format!(
+                            "mixing {connected} light streams"));
                     } else {
                         self.capture_on = false;
                         self.sync_beam_source(None);
-                        self.status_line =
-                            "mix: no app streams connected".into();
                         self.toast_now(String::from(
                             "no running app streams matched — are \
                              they playing right now?"));
@@ -1232,7 +1229,7 @@ impl Shell {
                 }
                 action @ (UiAction::SaveSnapshot | UiAction::SaveClip) => {
                     if self.exporting {
-                        self.status_line = "export already running".into();
+                        self.toast_now("export already running");
                         continue;
                     }
                     let snapshot = matches!(action, UiAction::SaveSnapshot);
@@ -1259,11 +1256,11 @@ impl Shell {
                     let (sender, receiver) = mpsc::channel();
                     self.export_results = Some(receiver);
                     self.exporting = true;
-                    self.status_line = if snapshot {
-                        "rendering snapshot…".into()
+                    self.toast_now(if snapshot {
+                        "rendering snapshot…"
                     } else {
-                        "rendering clip…".into()
-                    };
+                        "rendering clip…"
+                    });
                     std::thread::spawn(move || {
                         let result = if snapshot {
                             crate::exports::save_snapshot(
@@ -1478,16 +1475,13 @@ impl Shell {
                                     self.wake_render_loop();
                                     // say what the light state IS —
                                     // the ⌀ mystery, spelled out
-                                    self.status_line = format!(
-                                        "vacuum · {key} plays as light \
-                                         only (no sound)");
                                     self.toast_now(format!(
                                         "{key} → vacuum: light only, \
                                          sound returns when released"));
                                 }
                                 Err(error) => {
-                                    self.status_line =
-                                        format!("vacuum: {error}");
+                                    self.toast_now(
+                                        format!("vacuum: {error}"));
                                 }
                             }
                         }
@@ -1503,8 +1497,7 @@ impl Shell {
                         } else {
                             self.sync_beam_source(None);
                         }
-                        self.status_line =
-                            "vacuum released — sound restored".into();
+                        self.toast_now("vacuum released — sound restored");
                     }
                 }
             }
@@ -2504,10 +2497,9 @@ impl Shell {
         {
             self.capture_on = true;
             self.wake_render_loop();
-            self.status_line = format!("scoping {combo_id}");
             self.sync_beam_source(Some(combo_id));
         } else {
-            self.status_line = "no capture target".into();
+            self.toast_now("no capture target");
             self.sync_beam_source(None);
         }
     }
@@ -3096,7 +3088,7 @@ impl Shell {
             match event {
                 AudioEvent::StreamEnded => {
                     self.capture_on = false;
-                    self.status_line = "stream ended".into();
+                    self.toast_now("stream ended");
                     self.sync_beam_source(None);
                     self.chrome_dirty = true;
                 }
@@ -3109,9 +3101,8 @@ impl Shell {
                         // the drawn loop repeats forever; if its
                         // decoder dies it was killed externally —
                         // just invite another stroke (v3 law)
-                        self.status_line =
-                            "✏ loop stopped — draw to start again"
-                                .into();
+                        self.toast_now(
+                            "✏ loop stopped — draw to start again");
                         self.chrome_dirty = true;
                         continue;
                     }
@@ -3137,11 +3128,6 @@ impl Shell {
                     let basename = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    // Track state lives ONLY in the transport row now
-                    // (Ben: "two places say when a track is playing —
-                    // consolidate"). The toolbar status stays for
-                    // capture/system notes; clear it so it isn't stale.
-                    self.status_line.clear();
                     if self.settings.show_now_playing {
                         let title = metadata.title.clone()
                             .unwrap_or_else(|| basename.clone());
@@ -3668,14 +3654,6 @@ impl Shell {
                     self.ui_toolbar(ui);
                     self.ui_sliders(ui);
                     self.ui_transport(ui);
-                    let status = if self.status_line == "idle" {
-                        "Ready · choose a source or open audio (O)"
-                    } else if self.status_line.starts_with("scoping device:") {
-                        "Listening to the selected source"
-                    } else { &self.status_line };
-                    ui.add(egui::Label::new(egui::RichText::new(status)
-                        .small().color(self.active_palette.ink_2)).truncate())
-                        .on_hover_text(&self.status_line);
                     });
                 });
                 self.ui_settings_panel(ctx);
@@ -3926,6 +3904,23 @@ impl Shell {
                     };
                     crate::on_picture::stats(
                         ui.painter(), scope_rect_out, mode, &stats, 1.0);
+                }
+                // compose: the instruction sits at the centre of the
+                // empty scope in the data style and fades on the first
+                // stroke (design item 22; it was a line in the chrome)
+                let compose_hint = ui.ctx().animate_bool_with_time(
+                    ui.id().with("compose-hint"),
+                    self.composing && !self.is_mini && self.float.is_none()
+                        && !self.compose_drawing
+                        && self.compose_loop_points.is_none(),
+                    0.25);
+                if compose_hint > 0.0 {
+                    ui.painter().text(
+                        scope_rect_out.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::compose::HINT,
+                        egui::FontId::monospace(12.5),
+                        self.active_palette.ink_2.gamma_multiply(compose_hint));
                 }
                 // transient toast: bottom-center, sharp hairline frame,
                 // fades over ~2.5 s (snapshot saved, vacuum notes…)

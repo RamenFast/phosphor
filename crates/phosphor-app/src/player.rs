@@ -352,7 +352,7 @@ impl Shell {
         } else {
             self.player.playing = None;
             self.player.duration = None;
-            self.status_line = format!("finished: {finished}");
+            self.toast_now(format!("finished: {finished}"));
             self.sync_beam_source(None);
         }
     }

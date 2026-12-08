@@ -260,7 +260,7 @@ impl Shell {
                     self.actions.push(UiAction::RefreshTargets);
                 }
 
-                ui.label(kind_icon).on_hover_text(&self.status_line);
+                ui.label(kind_icon);
             });
         });
     }

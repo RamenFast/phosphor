@@ -28,6 +28,9 @@ const LOOP_FILE_SECONDS: f64 = 1.0;
 /// A shareable take of the drawing.
 const EXPORT_SECONDS: f64 = 10.0;
 const TOO_SMALL: &str = "✏ shape too small — draw a bigger one";
+/// The instruction drawn at the centre of the empty scope while
+/// composing; it fades on the first stroke (design item 22).
+pub(crate) const HINT: &str = "✏ draw a shape on the scope — release to hear it";
 
 fn loop_wave_path() -> std::path::PathBuf {
     let home = std::env::var_os("HOME").unwrap_or_default();
@@ -85,10 +88,8 @@ impl crate::shell::Shell {
                 self.computer.mode = mode;
             }
         }
-        self.status_line =
-            "✏ draw a shape on the scope — release to hear it".into();
-        self.toast_now(
-            "✏ draw a shape on the scope — release to hear it");
+        // the instruction is drawn at the centre of the empty scope
+        // (`compose_hint`), not toasted: it stays until the first stroke
         self.wake_render_loop();
         self.chrome_dirty = true;
     }
@@ -105,7 +106,6 @@ impl crate::shell::Shell {
         self.compose_retune_due = None;
         if stop_loop && self.engine.is_playing_file() {
             self.engine.stop_playback();
-            self.status_line = "idle".into();
             // fade the glow like capture-off does (v3: 90 frames)
             self.wake_render_loop();
         }
@@ -147,7 +147,6 @@ impl crate::shell::Shell {
         self.compose_drawing = false;
         if self.compose_stroke.len() < MINIMUM_POINTS {
             self.compose_stroke.clear();
-            self.status_line = TOO_SMALL.into();
             self.toast_now(TOO_SMALL);
             return;
         }
@@ -201,15 +200,13 @@ impl crate::shell::Shell {
                     self.settings.playback_volume));
                 self.engine.start_file(
                     &path, 0.0, true, self.settings.vacuum_enabled);
-                self.status_line = format!(
+                self.toast_now(format!(
                     "✏ {frequency:.0} Hz loop — scroll to retune, \
-                     draw to replace");
+                     draw to replace"));
                 self.wake_render_loop();
             }
             Err(error) => {
-                let message = format!("compose failed: {error}");
-                self.status_line = message.clone();
-                self.toast_now(message);
+                self.toast_now(format!("compose failed: {error}"));
             }
         }
         self.chrome_dirty = true;
@@ -222,7 +219,7 @@ impl crate::shell::Shell {
             self.settings.compose_frequency_hz as f64
                 * 1.06f64.powf(notches));
         self.settings.compose_frequency_hz = frequency as f32;
-        self.status_line = format!("✏ {frequency:.0} Hz — retuning…");
+        self.toast_now(format!("✏ {frequency:.0} Hz — retuning…"));
         self.compose_retune_due =
             Some(Instant::now() + Duration::from_millis(300));
     }
@@ -269,7 +266,7 @@ impl crate::shell::Shell {
             return;
         };
         if self.exporting {
-            self.status_line = "export already running".into();
+            self.toast_now("export already running");
             return;
         }
         let frequency = self.settings.compose_frequency_hz as f64;
@@ -277,7 +274,7 @@ impl crate::shell::Shell {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.export_results = Some(receiver);
         self.exporting = true;
-        self.status_line = "writing drawing WAV…".into();
+        self.toast_now("writing drawing WAV…");
         std::thread::spawn(move || {
             let _ = sender.send(
                 export_drawing_wav(&points, frequency, rate));
