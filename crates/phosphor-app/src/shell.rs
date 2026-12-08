@@ -677,6 +677,9 @@ pub struct Shell {
     /// player) — flashes the corner overlay on change (v3 watcher law)
     last_external_signature: Option<String>,
     last_external_transport_bus: Option<String>,
+    /// the external player the rail last drew (status, title, art): a
+    /// change repaints the chrome while the scope sleeps
+    last_rail_player: Option<crate::mpris_client::ExternalPlayer>,
     cursor_position: (f64, f64),
     /// pointer over the scope widget last frame (egui occlusion-aware:
     /// false under chrome, panels, or floating dialogs) — the wheel
@@ -889,6 +892,7 @@ impl Shell {
             mini_entering: None,
             last_external_signature: None,
             last_external_transport_bus: None,
+            last_rail_player: None,
             cursor_position: (0.0, 0.0),
             scope_hovered: false,
             forced_cursor: None,
@@ -3515,6 +3519,20 @@ impl Shell {
             }
         } else {
             self.last_external_signature = None;
+        }
+
+        // ---- the rail draws the transport player's status, title and
+        // cover: any change there repaints the chrome, asleep or not.
+        // Seen on the stage 12-08 (4.12.1): a scoped player paused on
+        // its own, the capture went quiet, and the rail kept its pause
+        // bars until the pointer came by ----
+        let rail_player = self.transport_external_player();
+        if rail_player != self.last_rail_player {
+            self.last_rail_player = rail_player;
+            self.chrome_dirty = true;
+            if !self.render_loop_active {
+                self.wake_render_loop();
+            }
         }
 
         // ---- MPRIS: media keys arrive as Player method calls ----
