@@ -272,7 +272,8 @@ fn row_rect(bar: Rect) -> Rect {
 }
 
 /// Stone with the two-stroke bevel (the bevel tier of chrome.rs).
-fn bevel(ui: &Ui, palette: &Palette, rect: Rect, pressed: bool, face: Color32) {
+pub(crate) fn bevel(ui: &Ui, palette: &Palette, rect: Rect, pressed: bool,
+                    face: Color32) {
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, face);
     let hi = Stroke::new(1.0, palette.stone_hi);

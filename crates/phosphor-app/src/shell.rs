@@ -480,6 +480,20 @@ pub(crate) struct AppearanceState {
     pub mode: String,
 }
 
+impl AppearanceState {
+    pub(crate) fn of(settings: &Settings) -> AppearanceState {
+        AppearanceState {
+            beam: settings.custom_beam_color,
+            beam_2: settings.custom_beam_color_2,
+            beam_3: settings.custom_beam_color_3,
+            grid: settings.custom_grid_color,
+            count: settings.beam_cycle_count,
+            seconds: settings.beam_cycle_seconds,
+            mode: settings.beam_cycle_mode.clone(),
+        }
+    }
+}
+
 pub struct Shell {
     pub(crate) args: ShellArgs,
     pub(crate) settings: Settings,
@@ -2403,15 +2417,7 @@ impl Shell {
     /// Snapshot + restore the undoable Custom-appearance state (the
     /// beam slots, the grid, the cycle shape). Undo/redo apply these.
     pub(crate) fn appearance_state(&self) -> AppearanceState {
-        AppearanceState {
-            beam: self.settings.custom_beam_color,
-            beam_2: self.settings.custom_beam_color_2,
-            beam_3: self.settings.custom_beam_color_3,
-            grid: self.settings.custom_grid_color,
-            count: self.settings.beam_cycle_count,
-            seconds: self.settings.beam_cycle_seconds,
-            mode: self.settings.beam_cycle_mode.clone(),
-        }
+        AppearanceState::of(&self.settings)
     }
 
     pub(crate) fn apply_appearance_state(&mut self,

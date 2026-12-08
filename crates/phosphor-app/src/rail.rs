@@ -57,6 +57,11 @@ impl Rail {
         self
     }
 
+    /// The rail's ends.
+    pub(crate) fn range(&self) -> (f64, f64) {
+        (self.min, self.max)
+    }
+
     /// Where `value` sits along the rail, 0..=1.
     pub(crate) fn position(&self, value: f64) -> f32 {
         if self.max.partial_cmp(&self.min)
@@ -200,19 +205,6 @@ pub(crate) fn rail_row(ui: &mut Ui, palette: &Palette, label: &str,
         ui.label(label);
         response | spin
     }).inner
-}
-
-pub(crate) fn rail_row_f32(ui: &mut Ui, palette: &Palette, label: &str,
-                           value: &mut f32, rail: Rail,
-                           format: fn(f64) -> String,
-                           parse: fn(&str) -> Option<f64>) -> Response {
-    let mut wide = *value as f64;
-    let response = rail_row(ui, palette, label, &mut wide, rail, format,
-                            parse);
-    if response.changed() {
-        *value = wide as f32;
-    }
-    response
 }
 
 #[cfg(test)]

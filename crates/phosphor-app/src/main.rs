@@ -24,6 +24,7 @@ mod chrome;
 mod compose;
 mod control;
 mod controls;
+mod drawer;
 mod envelope;
 mod exports;
 mod feed;
