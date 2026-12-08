@@ -1965,8 +1965,10 @@ impl Shell {
                 last_apply: Instant::now(),
                 settled_since: None,
             });
-            geom_log!("mini-enter goal: {size}x{size} at {:?},{:?}",
-                      self.settings.mini_x, self.settings.mini_y);
+            // print the goal's own position (None where the desk places
+            // windows), not the saved one the goal may not carry
+            geom_log!("mini-enter goal: {size}x{size} at {:?}",
+                      self.geometry_goal.as_ref().and_then(|g| g.position));
         } else {
             // remember where the mini lived (v3 persists on leave)
             if let Ok(position) = window.outer_position() {
