@@ -52,8 +52,7 @@ pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("P", "float above other windows"),
         ("F11", "fullscreen"),
         ("? · H · F1", "this card"),
-        ("Esc", "close what is open · leave compose, fullscreen, the mini · \
-                 else quit"),
+        ("Esc", "close or leave what is open · else quit"),
         ("Q", "quit"),
     ]),
 ];
@@ -115,11 +114,15 @@ fn card(ui: &mut Ui, palette: &Palette, window: Rect) -> CardOut {
         }).collect();
         (painter.layout_job(label_job(head, palette.ink_2)), rows)
     }).collect();
-    let height = 2.0 * PAD + FOOT + 1.0 + HEAD_GAP
-        + groups.iter().enumerate().map(|(i, (_, rows))| {
-            HEAD + if i > 0 { HEAD_GAP } else { 0.0 }
-                + rows.iter().map(|(_, _, h)| h).sum::<f32>()
-        }).sum::<f32>();
+    let rows_height = groups.iter().enumerate().map(|(i, (_, rows))| {
+        HEAD + if i > 0 { HEAD_GAP } else { 0.0 }
+            + rows.iter().map(|(_, _, h)| h).sum::<f32>()
+    }).sum::<f32>();
+    // the foot under the rows: a gap, its hairline, its row
+    let foot_height = HEAD_GAP + 1.0 + FOOT;
+    let height = 2.0 * PAD + rows_height + foot_height;
+    // never taller than the window less its margins: the rows scroll
+    // and the foot stays
     let size = vec2(width, height.min(window.height() - 2.0 * MARGIN).max(0.0));
     let mut rect = Rect::from_center_size(window.center(), size);
     rect = rect.translate(vec2(0.0, (window.top() + MARGIN - rect.top()).max(0.0)));
@@ -129,24 +132,43 @@ fn card(ui: &mut Ui, palette: &Palette, window: Rect) -> CardOut {
     let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(window));
     let left = rect.left() + PAD;
     let right = rect.right() - PAD;
-    let mut y = rect.top() + PAD;
-    for (i, (head, rows)) in groups.into_iter().enumerate() {
-        if i > 0 {
-            y += HEAD_GAP;
+    // the rows' window: from the top pad to the foot; its scroll bar
+    // lies in the right pad, clear of the words
+    let body = Rect::from_min_max(
+        pos2(left, rect.top() + PAD),
+        pos2(rect.right() - 2.0, (rect.bottom() - PAD - foot_height).max(rect.top() + PAD)));
+    let mut rows_ui = ui.new_child(egui::UiBuilder::new().id_salt("keys-card-rows")
+        .max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+    rows_ui.set_clip_rect(body.intersect(window));
+    rows_ui.spacing_mut().scroll = crate::drawer::drawer_scroll_style();
+    egui::ScrollArea::vertical().id_salt("keys-card-scroll")
+        .auto_shrink([false, false]).max_height(body.height())
+        .show(&mut rows_ui, |ui| {
+        let (area, _) = ui.allocate_exact_size(vec2(right - left, rows_height),
+                                               Sense::hover());
+        let painter = ui.painter();
+        let mut y = area.top();
+        for (i, (head, rows)) in groups.into_iter().enumerate() {
+            if i > 0 {
+                y += HEAD_GAP;
+            }
+            painter.galley(pos2(left, y + (HEAD - head.size().y) / 2.0), head,
+                           palette.ink_2);
+            painter.hline(left..=right, y + HEAD - 0.5, Stroke::new(1.0, palette.line));
+            y += HEAD;
+            for (key, what, height) in rows {
+                painter.galley(pos2(left, y + (ROW - key.size().y) / 2.0), key,
+                               palette.ink_2);
+                // one line sits in the row's middle; a wrapped one
+                // starts at the key's line
+                let top = if what.size().y < ROW { (ROW - what.size().y) / 2.0 }
+                          else { 2.0 };
+                painter.galley(pos2(left + KEY_COLUMN, y + top), what, palette.ink);
+                y += height;
+            }
         }
-        painter.galley(pos2(left, y + (HEAD - head.size().y) / 2.0), head, palette.ink_2);
-        painter.hline(left..=right, y + HEAD - 0.5, Stroke::new(1.0, palette.line));
-        y += HEAD;
-        for (key, what, height) in rows {
-            painter.galley(pos2(left, y + (ROW - key.size().y) / 2.0), key, palette.ink_2);
-            // one line sits in the row's middle; a wrapped one starts
-            // at the key's line
-            let top = if what.size().y < ROW { (ROW - what.size().y) / 2.0 } else { 2.0 };
-            painter.galley(pos2(left + KEY_COLUMN, y + top), what, palette.ink);
-            y += height;
-        }
-    }
-    y += HEAD_GAP;
+    });
+    let mut y = body.bottom() + HEAD_GAP;
     painter.hline(left..=right, y + 0.5, Stroke::new(1.0, palette.line));
     y += 1.0;
     let foot = Rect::from_min_max(pos2(left, y), pos2(right, y + FOOT))
@@ -240,6 +262,58 @@ mod tests {
             assert!(texts.iter().any(|t| t.text == "Open the manual ›"),
                     "the foot asks for no book, a narrow strip has none");
         }
+    }
+
+    /// F4 of the 4.9 look: in a window shorter than the card (1100 x
+    /// 500, the card wants ~520) the card is the window less 12 a side;
+    /// its foot is painted whole, the rows end above it, and a wheel
+    /// over the card scrolls the rows until the last one, `Q`, reads
+    /// whole, the foot still in place. Esc's action is one line at the
+    /// card's full 520 and at a 520 window.
+    #[test]
+    fn a_short_window_scrolls_the_rows_and_keeps_the_foot() {
+        let palette = crate::theme::palette("blossom-dark");
+        let ctx = context();
+        let (w, h) = (1100.0, 500.0);
+        frame(&ctx, input(w, h));
+        let (output, _) = frame(&ctx, input(w, h));
+        let card = card_rect(&output, &palette);
+        assert!(card.height() <= h - 24.0 + 0.01, "{card:?}");
+        let whole = |output: &egui::FullOutput, text: &str| painted_text(output).into_iter()
+            .find(|t| t.text == text)
+            .filter(|t| t.clip.expand(0.5).contains_rect(t.rect) && card.contains_rect(t.rect))
+            .map(|t| t.rect);
+        let foot = whole(&output, FOOT_TEXT).expect("the foot reads whole");
+        assert!(whole(&output, "quit").is_none(), "Q's row is below the fold at first");
+        let esc = whole(&output, "close or leave what is open · else quit");
+        let mut raw = input(w, h);
+        raw.events = vec![egui::Event::PointerMoved(card.center()),
+                          egui::Event::MouseWheel {
+                              unit: egui::MouseWheelUnit::Point,
+                              delta: vec2(0.0, -2000.0),
+                              modifiers: Default::default(),
+                          }];
+        let mut last = None;
+        for n in 0..40 {
+            raw.time = Some(n as f64 * 0.05);
+            last = Some(frame(&ctx, raw.clone()).0);
+            raw.events = vec![egui::Event::PointerMoved(card.center())];
+        }
+        let scrolled = last.unwrap();
+        let q = whole(&scrolled, "quit").expect("Q's row reads whole after the wheel");
+        assert!(q.bottom() <= foot.top(), "the rows end above the foot: {q:?} {foot:?}");
+        assert_eq!(whole(&scrolled, FOOT_TEXT), Some(foot), "the foot stays");
+        let esc = esc.or_else(|| whole(&scrolled, "close or leave what is open · else quit"))
+            .expect("Esc's row reads whole");
+        assert!(esc.height() < ROW, "Esc's action is one line at 520: {esc:?}");
+        // and in a 520 window, the card 496 wide
+        let ctx = context();
+        frame(&ctx, input(520.0, 900.0));
+        let (output, _) = frame(&ctx, input(520.0, 900.0));
+        let esc = painted_text(&output).into_iter()
+            .find(|t| t.text == "close or leave what is open · else quit")
+            .expect("Esc's row at 520").rect;
+        assert!(esc.height() < ROW, "one line in a 520 window: {esc:?}");
     }
 
     /// Item 32: a click on the foot asks for the manual, a click on the
