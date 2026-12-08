@@ -1,5 +1,26 @@
 # Handoff — next session starts here
 
+## v4.10.0 CUT, not published (December 8, 2026 — the float in the hand)
+
+Branch `nexus/desktop-pass`, on top of 4.9.0 (`c07c770`). Nothing is pushed, tagged `v4.10.0`, or released. A local .deb comes from `packaging/build-deb.sh`.
+Ben, 12-08, on moving the float: 「super+ctrl+o is "resize mode, mouse can grab it and move it anywhere, no snapping, free form」, and the border:
+it helps line the float up and is unneeded once it is set.
+
+- **Placing.** `ctl float place [on|off|toggle]`: a clear overlay sheet over the output takes the keyboard (sway then drops a game's pointer lock
+  and gives it back after, as his desk drawer does) and every click. Drag moves the float, edges or the wheel size it, Esc / Enter / a click beside
+  it / a right click sets it; it is measured from its nearest corner and saved. Placing a float that is off floats it first.
+- **The frame.** 2 px of the picture's ink inside the float's edge while it is placed (brighter under the pointer, full while held), with the side
+  while it is sized and a one-row hint; for 1.2 s when the float first goes up; it fades over 0.45 s once set.
+- **Changed.** The float ignores other layers' exclusive zones: it is measured from the output's edges, so a bar's reserved space no longer
+  pushes it (Ben's desk: 30 px up).
+
+Proven on the headless SwayFX stage: `docs/dev/DESKTOP-PASS-REPRO.md` "Placing the float by hand".
+**Not seen:** a game holding the pointer (read from the compositor's source), XWayland, scale 2, two outputs, the frame over a bright beam.
+The keys live in SetupScripts (D-127): Super+Ctrl+P floats, Super+Ctrl+O places.
+
+**Next** (Ben's list, 12-08): the same frame rule for the mini (compositor work in swayfx-nexus); the grid as a fixed frame like the mobile app's;
+a beam-shaped shadow behind the float; a scoped player's cover art in the rail.
+
 ## v4.9.0 CUT, not published (December 8, 2026 — the room around the picture)
 
 Branch `nexus/desktop-pass`, on top of 4.8.0 (`a628159`). Nothing is pushed, tagged `v4.9.0`, or released. A local .deb comes from `packaging/build-deb.sh`.

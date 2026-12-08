@@ -188,7 +188,18 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
   button, or `phosphor ctl float off`) brings it back. Wayland
   compositors with wlr-layer-shell (Sway, Hyprland, KDE, …) and
   Vulkan; elsewhere P says why it can't. On X11, P pins the window
-  above instead.
+  above instead. The float is measured from the screen's edges; a
+  panel's reserved space does not push it.
+- **Placing the float** (4.10): `phosphor ctl float place` (or a key
+  bound to it) puts the float in your hand. For that moment it takes
+  the keyboard, so a game holding the pointer lets it go, and a clear
+  sheet over the screen catches every click, so none lands in the
+  game. Drag it anywhere, nothing snaps; pull an edge or a corner, or
+  turn the wheel over it, to size it (140 to 1000 px). Esc, Enter, a
+  click beside it, a right click or the same request again sets it,
+  and it comes back there. A thin frame shows while you place it
+  (with the size while you change it), for a moment when the float
+  first appears, and fades once it is set.
 - **Glass** (Settings → Look) — the pane goes translucent: the beam draws
   over whatever is behind the window. Tint per theme, 1% steps.
   Pairs dangerously well with mini.
@@ -267,7 +278,8 @@ One binary, station-grade: JSON everywhere, exit codes `0` ok ·
   `float on|off|toggle` hangs the scope over everything, a fullscreen
   game included, without taking clicks or focus (`float corner br`,
   `size 320`, `opacity 0.7`, `inset 24 96`, `backing off|vignette|solid`,
-  `strength 0.5`; bare `float` reads its state);
+  `strength 0.5`; bare `float` reads its state; `float place
+  on|off|toggle` puts it in the hand, above);
   `target mix:app:a+app:b` folds apps; `snapshot`/`clip` replies wait
   for the file and return its path.
 - `phosphor tap` — NDJSON beam stream: per-frame mode, segment count,

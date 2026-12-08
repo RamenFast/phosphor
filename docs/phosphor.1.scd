@@ -75,6 +75,10 @@ installs and activates it.
 	clicks or focus (Wayland compositors with wlr-layer-shell;
 	needs Vulkan). Bare *float* reports it; *corner*, *size*,
 	*opacity*, *inset*, *backing* and *strength* shape it.
+	*float place* *on*|*off*|*toggle* puts it in the hand: a clear
+	sheet over the output takes the keyboard (a game lets the pointer
+	go) and every click; a drag moves the float, an edge or the wheel
+	sizes it; Esc, Enter or a click beside it sets it.
 
 *tap*
 	Stream the live beam as NDJSON: a *hello* greeting, *frame*

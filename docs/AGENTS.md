@@ -55,6 +55,7 @@ phosphor ctl seek -- -10          # relative seconds
 phosphor ctl volume 0.7
 phosphor ctl raise                # focus the window
 phosphor ctl float on             # the scope over everything, a fullscreen game too (off | toggle; bare = report)
+phosphor ctl float place          # the float in the hand: drag, edges or wheel to size; Esc sets it (result.placing)
 phosphor ctl snapshot             # BLOCKS until the PNG lands, returns its path
 phosphor ctl clip                 # same for the 10 s mp4 with sound
 phosphor ctl quit
