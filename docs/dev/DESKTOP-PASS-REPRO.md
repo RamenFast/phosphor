@@ -512,3 +512,56 @@ Not seen:
 After the second look (02:02-02:05), both seen on the stage:
 - 675a0db: the export thread wakes the loop. At rest `ctl snapshot` answered with its path in 0.15 s, three times of three (before: the 10 s timeout above).
 - The toast was drawn over the scope's `no signal · …` line (toast centre 30 px over the scope's bottom edge, the line's rows 32 to 18 over it). It now sits at 56: a clear row above the line at rest, and above the rail with a paused track.
+
+## Chrome over the scope, size classes, fullscreen reveal: the look (items 26, 27, 28)
+
+Looked at on the stage, 2026-12-08 02:27 to 02:34, the build of 437f8f3
+(lane commits 128ac9c, 6b82db0, 437f8f3), window 1100x700, 165 Hz.
+
+How a live signal was made without a sound in the room: a null sink
+(`pactl load-module module-null-sink sink_name=phos_stage_null`), the test tone
+played into that sink only (`paplay --device=phos_stage_null`), and the scope
+pointed at its monitor (`phosphor ctl target device:phos_stage_null.monitor`).
+The module is unloaded afterwards; the default sink never moved.
+
+Seen:
+
+- **Auto-hide, window.** Pointer resting on the scope, signal live: strip whole
+  at 2.0 s, almost gone at 2.5 s, gone at 2.9 s; back whole 0.25 s after the
+  next motion. Pointer resting on the strip or on the rail: still whole after
+  4 s. No signal (silent source): the chrome stays, as 3.2 says.
+- **What rides with it.** The stats readout, the track card, the quiet line and
+  the toast sit in the part of the picture the chrome leaves bare, so they
+  slide by 36 px (top) and 40 px (bottom) with the fade. The quiet line stands
+  above the rail while the rail shows.
+- **The pointer hides with the chrome** (`grim -c` over the pointer: lit while
+  shown, black at 3.6 s, lit again after motion).
+- **Size classes**, client widths 896, 796, 556, 516, 396, 316: nothing cut
+  mid-glyph and nothing overlapping at any of them. 896 and 796: LIVE, source
+  chip (elided), mode chip, the six icons; rail = transport, title and artist,
+  time, vacuum, list. 556 and under: LIVE, mode, mini, settings; rail = play,
+  title, time. At 316 the mode chip elides its name and keeps its arrow.
+- **Fullscreen** (F11): strip and rail on entry, `Esc leaves` in the toast a
+  row above the rail, chrome fading from 2.0 s (part gone at 2.1 s), whole
+  again 0.25 s after motion; Esc left fullscreen and the app stayed up.
+- **Mini and float**: the mini has no strip or rail and leaves on M; the float
+  goes up and comes down by ctl; while it floats the main window keeps its
+  chrome and says where the picture went.
+
+Not seen:
+
+- The strip's and the rail's fill over a bright beam. No mode put the tone's
+  picture under either bar (the spectrum's baseline stands above the rail, the
+  XY figure stays in the middle even at gain 6). The alphas are asserted by the
+  lane's tests only.
+- Glass on. The docked settings and playlist panels beside the overlaid bars.
+  The new right-click rows at the narrow classes. A window under 420 high.
+
+Found on the way, fixed in a2c48de: `ctl target` started the capture
+but did not record the pick, so after opening a track the LIVE lamp went back
+to the default output. The pick is recorded in one place now, for the chip and
+for ctl.
+
+Mine, for the record: F is the stats toggle and F11 is fullscreen. I pressed F,
+then Esc, and Esc in the plain window quit the stage's instance (a clean quit,
+no core).
