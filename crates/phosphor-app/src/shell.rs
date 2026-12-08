@@ -529,13 +529,17 @@ pub struct Shell {
     /// correction (see `launch_size_fix`), then cleared
     launch_at: Option<Instant>,
     pub(crate) settings_panel_open: bool,
-    /// the in-app Manual window (book icon, left of the gear)
+    /// the Manual (book icon, left of the gear): it holds the right
+    /// drawer instead of the settings while open (item 33)
     pub(crate) manual_open: bool,
     /// the light-streams panel (mix several apps into one beam)
     pub(crate) mix_panel_open: bool,
     /// which drawers (playlist, settings) were open last frame: when
     /// both no longer fit, the one opened last stays (item 31)
     pub(crate) drawers_were: (bool, bool),
+    /// the right drawer held the manual last, not the settings; it
+    /// keeps showing it while it slides out (item 33)
+    pub(crate) right_shows_manual: bool,
     /// apps ticked in the light-streams panel (combo ids)
     pub(crate) mix_selection: std::collections::HashSet<String>,
     pub(crate) active_palette: crate::theme::Palette,
@@ -797,6 +801,7 @@ impl Shell {
             manual_open: false,
             mix_panel_open: false,
             drawers_were: (false, false),
+            right_shows_manual: false,
             mix_selection: Default::default(),
             active_palette: crate::theme::palette("blossom"),
             // a startup note (the unreadable-settings warning) holds at
@@ -3765,7 +3770,6 @@ impl Shell {
             // that its strip can open them (item 28)
             self.ui_kit_editor(ctx);
             self.ui_postcard_dialog(ctx);
-            self.ui_manual_window(ctx);
             self.ui_mix_panel(ctx);
             // the photosensitivity prompt outranks the fullscreen
             // hide: a safety question is never deferred

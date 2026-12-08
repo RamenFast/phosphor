@@ -248,12 +248,18 @@ impl Shell {
     /// the playlist on the left, each sliding in from its side in
     /// 150 ms between the strip and the rail. They take no room from
     /// the scope, so the picture under them never moves. When the
-    /// window is too narrow for both, the one opened last stays.
+    /// window is too narrow for both, the one opened last stays. The
+    /// right drawer holds the settings or the manual, never both: the
+    /// one asked for last (item 33).
     pub(crate) fn ui_drawers(&mut self, ctx: &egui::Context) {
-        use crate::drawer::{drawer_rect, drawers_that_fit, Sheet, Side,
+        use crate::drawer::{drawer_rect, drawers_that_fit, right_drawer, Sheet, Side,
                             DRAWER_WIDTH, PLAYLIST_WIDTH};
         let window = ctx.content_rect();
-        let open = (self.player.panel_open, self.settings_panel_open);
+        (self.manual_open, self.settings_panel_open, self.right_shows_manual) =
+            right_drawer(self.manual_open, self.settings_panel_open,
+                         self.right_shows_manual);
+        let open = (self.player.panel_open,
+                    self.settings_panel_open || self.manual_open);
         let (left, right) = drawers_that_fit(window.width(), open,
                                              self.drawers_were);
         if open.0 && !left {
@@ -262,6 +268,7 @@ impl Shell {
         }
         if open.1 && !right {
             self.settings_panel_open = false;
+            self.manual_open = false;
         }
         self.drawers_were = (left, right);
         let rail = self.rail_shown();
@@ -275,8 +282,12 @@ impl Shell {
                 rect: drawer_rect(window, side, width, rail, slide), side, fill,
             })
         };
-        if let Some(sheet) = sheet("settings-slide", Side::Right, DRAWER_WIDTH, right) {
-            self.ui_settings_panel(ctx, sheet);
+        if let Some(sheet) = sheet("right-slide", Side::Right, DRAWER_WIDTH, right) {
+            if self.right_shows_manual {
+                self.ui_manual_drawer(ctx, sheet);
+            } else {
+                self.ui_settings_panel(ctx, sheet);
+            }
         }
         if let Some(sheet) = sheet("playlist-slide", Side::Left, PLAYLIST_WIDTH, left) {
             self.ui_playlist_drawer(ctx, sheet);
@@ -535,139 +546,22 @@ impl Shell {
         self.mix_panel_open = open;
     }
 
-    /// The in-app Manual (book icon, left of the gear): the essentials
-    /// in the app's own voice — sections, a keys table, and a pointer
-    /// to the full MANUAL.md. Click-to-dismiss (it persists until the
-    /// ✕ / book toggle — the popout law).
-    pub(crate) fn ui_manual_window(&mut self, ctx: &egui::Context) {
-        if !self.manual_open {
-            return;
+    /// The Manual in the right drawer (item 33, design 3.11): the
+    /// essentials in the app's own voice, drawn by
+    /// `drawer::manual_drawer`. It stays until its close button, the
+    /// book in the strip or Esc.
+    pub(crate) fn ui_manual_drawer(&mut self, ctx: &egui::Context,
+                                   sheet: crate::drawer::Sheet) {
+        let out = crate::drawer::manual_drawer(ctx, &self.active_palette, sheet);
+        if out.closed {
+            self.manual_open = false;
         }
-        let mut open = self.manual_open;
-        let quiet = self.active_palette.ink_2;
-        egui::Window::new("Manual")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(430.0)
-            .default_height(480.0)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let head = |ui: &mut egui::Ui, text: &str| {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(text)
-                            .monospace().size(12.0).color(quiet));
-                        ui.separator();
-                    };
-                    head(ui, "THE SCOPE");
-                    ui.label(
-                        "In XY mode the left channel moves the beam \
-                         horizontally, the right vertically — stereo \
-                         music draws itself. The beam behaves like a \
-                         real CRT: brightness falls as it moves \
-                         faster, and the phosphor decays in two \
-                         layers. Pick a display mode from the toolbar \
-                         (or press M) — the goniometer, waveform, \
-                         spectrum family, and two true-3D views you \
-                         can orbit with the mouse.");
-                    head(ui, "SOURCES & THE LIGHT");
-                    ui.label(format!(
-                        "The right-hand combo picks what to scope: \
-                         OUT = everything on an output, APP = one \
-                         application, IN = a microphone. Picking a \
-                         source starts scoping it; opening a file \
-                         pauses scoping and plays instead — the combo \
-                         always shows what actually feeds the beam. \
-                         VACUUM (the {} controls) plays sound as light \
-                         only: the track or app pours into a silent \
-                         sink and nothing reaches the speakers. Sound \
-                         is always restored — even after a crash.",
-                        icon::PROHIBIT));
-                    head(ui, "PLAYER");
-                    ui.label(
-                        "Open a file (O) and the folder becomes a \
-                         playlist: gapless, shuffle, repeat, seek, \
-                         cover art. Space is play/pause. Media keys \
-                         work — and when you're scoping another \
-                         player, the transport drives that player \
-                         instead.");
-                    head(ui, "KITS & POSTCARDS");
-                    ui.label(
-                        "A .phoskit is a chain of signal transforms \
-                         (rotate, widen, ring-mod, delay…) that bends \
-                         whatever plays — drop one on the window to \
-                         wear it. The kit editor composes chains \
-                         against the live beam. A .phos postcard is a \
-                         recorded trace a friend can drop on their \
-                         Phosphor; it plays with your credit fading \
-                         in.");
-                    head(ui, "COMPOSE");
-                    ui.label(
-                        "Press D and draw on the scope — the shape \
-                         becomes audio, looping until you leave. \
-                         Scroll retunes the pitch. Export the drawing \
-                         as a WAV from the right-click menu and play \
-                         it on any oscilloscope on earth.");
-                    head(ui, "MINI & GLASS");
-                    ui.label(
-                        "M shrinks Phosphor to a square always-on-top \
-                         mini scope — drag it anywhere, edges snap, \
-                         corners resize, double-click restores. Glass \
-                         makes the pane translucent so the beam \
-                         floats over your desktop. F11 is fullscreen: \
-                         nothing but light.");
-                    head(ui, "KEYS");
-                    egui::Grid::new("manual-keys")
-                        .num_columns(2)
-                        .spacing([18.0, 3.0])
-                        .show(ui, |ui| {
-                            for (key, what) in [
-                                ("Space", "play/pause · capture toggle"),
-                                ("O", "open audio file"),
-                                ("M", "mini view"),
-                                ("F11", "fullscreen scope"),
-                                ("D", "compose — draw a shape"),
-                                ("S / C", "snapshot / 10 s clip"),
-                                ("G", "graticule"),
-                                ("F", "fps → nerd HUD → off"),
-                                ("L", "playlist panel"),
-                                ("P", "pin above"),
-                                ("←/→", "seek · playlist"),
-                                ("Esc", "leave compose/fullscreen/mini"),
-                                ("Q", "quit"),
-                            ] {
-                                ui.label(egui::RichText::new(key)
-                                    .monospace());
-                                ui.label(what);
-                                ui.end_row();
-                            }
-                        });
-                    head(ui, "AGENTS & THE FULL STORY");
-                    ui.label(
-                        "Phosphor is drivable without pixels: \
-                         `phosphor probe`, `ctl`, `tap` — see \
-                         `phosphor schema` or docs/AGENTS.md. The \
-                         full manual with every setting explained:");
-                    // xdg-open via subprocess — egui's own OpenUrl
-                    // output goes nowhere on this stack (Ben clicked,
-                    // nothing happened; the subprocess law never lies)
-                    let link = egui::RichText::new("MANUAL.md on GitHub")
-                        .color(self.active_palette.accent)
-                        .underline();
-                    if ui.add(egui::Label::new(link)
-                            .sense(egui::Sense::click()))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg("https://github.com/RamenFast/phosphor\
-                                  /blob/master/docs/MANUAL.md")
-                            .spawn();
-                    }
-                    ui.add_space(8.0);
-                });
-            });
-        self.manual_open = open;
+        if out.link {
+            // xdg-open via subprocess: egui's own OpenUrl output goes
+            // nowhere on this stack (Ben clicked, nothing happened)
+            let _ = std::process::Command::new("xdg-open")
+                .arg(crate::drawer::MANUAL_URL).spawn();
+        }
     }
 
     /// The kit editor window: rows generated from the OPERATIONS table.

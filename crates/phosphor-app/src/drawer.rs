@@ -584,6 +584,138 @@ pub(crate) fn playlist_drawer(ctx: &egui::Context, palette: &Palette,
     })
 }
 
+/// Who holds the right drawer (item 33): the settings or the manual,
+/// never both. `manual` and `settings` are what is asked for this
+/// frame, `showed_manual` what the drawer held last. When both are
+/// asked for, the one just asked for wins. Returns (manual, settings,
+/// shows manual); with neither asked for the drawer keeps showing what
+/// it held, so it slides out with it.
+pub(crate) fn right_drawer(manual: bool, settings: bool, showed_manual: bool)
+                           -> (bool, bool, bool) {
+    match (manual, settings) {
+        (true, true) if showed_manual => (false, true, false),
+        (true, _) => (true, false, true),
+        (false, true) => (false, true, false),
+        (false, false) => (false, false, showed_manual),
+    }
+}
+
+/// The manual's prose (item 33): each section's head and its text,
+/// in the app's own voice. Things are named as the strip and the
+/// rail show them.
+pub(crate) fn manual_prose() -> [(&'static str, String); 6] {
+    [
+        ("The scope", "In XY mode the left channel moves the beam horizontally, the \
+          right vertically — stereo music draws itself. The beam behaves like a real \
+          CRT: brightness falls as it moves faster, and the phosphor decays in two \
+          layers. Pick a display mode from the MODE chip in the strip — the \
+          goniometer, waveform, spectrum family, and two true-3D views you can orbit \
+          with the mouse.".to_string()),
+        ("Sources & the light", format!("The source chip at the left of the \
+          strip picks what to scope: an output (everything playing on it), one \
+          application, or a microphone. Picking a source starts scoping it; opening a \
+          file pauses scoping and plays instead — the chip always shows what actually \
+          feeds the beam. VACUUM (the {} lamp in the rail) plays sound as light \
+          only: the track or app pours into a silent sink and nothing reaches the \
+          speakers. Sound is always restored — even after a crash.", icon::PROHIBIT)),
+        ("Player", "Open a file (O) and the folder becomes a playlist: gapless, \
+          shuffle, repeat, seek, cover art. Space is play/pause. Media keys work — and \
+          when you're scoping another player, the transport drives that player \
+          instead.".to_string()),
+        ("Kits & postcards", "A .phoskit is a chain of signal transforms (rotate, \
+          widen, ring-mod, delay…) that bends whatever plays — drop one on the window \
+          to wear it. The kit editor composes chains against the live beam. A .phos \
+          postcard is a recorded trace a friend can drop on their Phosphor; it plays \
+          with your credit fading in.".to_string()),
+        ("Compose", "Press D and draw on the scope — the shape becomes audio, \
+          looping until you leave. Scroll retunes the pitch. Export the drawing as a \
+          WAV from the right-click menu and play it on any oscilloscope on \
+          earth.".to_string()),
+        ("Mini & glass", "M shrinks Phosphor to a square always-on-top mini scope \
+          — drag it anywhere, edges snap, corners resize, double-click restores. Glass \
+          makes the pane translucent so the beam floats over your desktop. F11 is \
+          fullscreen: nothing but light.".to_string()),
+    ]
+}
+
+/// The manual's keys table: the key as the keyboard reads it, then
+/// what it does.
+pub(crate) const MANUAL_KEYS: [(&str, &str); 13] = [
+    ("Space", "play/pause · capture toggle"),
+    ("O", "open audio file"),
+    ("M", "mini view"),
+    ("F11", "fullscreen scope"),
+    ("D", "compose — draw a shape"),
+    ("S / C", "snapshot / 10 s clip"),
+    ("G", "graticule"),
+    ("F", "fps → nerd HUD → off"),
+    ("L", "playlist drawer"),
+    ("P", "float above other windows"),
+    ("←/→", "seek · playlist"),
+    ("Esc", "leave compose/fullscreen/mini"),
+    ("Q", "quit"),
+];
+
+pub(crate) const MANUAL_URL: &str =
+    "https://github.com/RamenFast/phosphor/blob/master/docs/MANUAL.md";
+
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct ManualOut {
+    pub closed: bool,
+    /// the link to the full manual was clicked
+    pub link: bool,
+}
+
+/// The manual (item 33, design 3.11): the right drawer's sheet with
+/// the prose in it, under the same head as the settings.
+pub(crate) fn manual_drawer(ctx: &egui::Context, palette: &Palette, sheet: Sheet)
+                            -> ManualOut {
+    drawer_area(ctx, "manual", sheet, palette, |ui| {
+        let mut out = ManualOut::default();
+        let area = ui.max_rect();
+        let inset = body_inset(area.width());
+        let body = Rect::from_min_max(pos2(area.left() + inset, area.top()),
+                                      pos2(area.right() - inset, area.bottom()));
+        let mut ui = ui.new_child(UiBuilder::new().id_salt("manual-body")
+            .max_rect(body).layout(Layout::top_down(Align::Min)));
+        out.closed = drawer_head(&mut ui, palette, "Manual", body.width());
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, ITEM_GAP);
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+            let text = |ui: &mut Ui, text: &str| {
+                ui.label(egui::RichText::new(text).font(body_font()).color(palette.ink));
+            };
+            for (head, prose) in manual_prose() {
+                section_head(ui, palette, head);
+                text(ui, &prose);
+            }
+            section_head(ui, palette, "Keys");
+            egui::Grid::new("manual-keys").num_columns(2).spacing([18.0, 3.0])
+                .show(ui, |ui| {
+                    for (key, what) in MANUAL_KEYS {
+                        ui.label(egui::RichText::new(key)
+                            .font(crate::controls::data_font()).color(palette.ink_2));
+                        text(ui, what);
+                        ui.end_row();
+                    }
+                });
+            section_head(ui, palette, "Agents & the full story");
+            text(ui, "Phosphor is drivable without pixels: `phosphor probe`, `ctl`, \
+                      `tap` — see `phosphor schema` or docs/AGENTS.md. The full manual \
+                      with every setting explained:");
+            let link = egui::RichText::new("MANUAL.md on GitHub").font(body_font())
+                .color(palette.accent).underline();
+            if ui.add(egui::Label::new(link).sense(Sense::click()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            {
+                out.link = true;
+            }
+            ui.add_space(INSET);
+        });
+        out
+    })
+}
+
 impl SettingsView<'_> {
     /// The head, then the rows, `INSET` in from the drawer's sides.
     pub(crate) fn show(&mut self, ui: &mut Ui) {
@@ -2016,5 +2148,72 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// Item 33: the manual opens as the right drawer — the settings'
+    /// rect, over the scope, which stays the window — and its prose
+    /// reads whole inside it at every width. Nothing in it names a
+    /// thing the window no longer has (a toolbar, a sidebar, a combo,
+    /// a panel, a Pin button, M for the modes).
+    #[test]
+    fn the_manual_is_the_right_drawer_and_names_what_exists() {
+        let palette = crate::theme::palette("blossom-dark");
+        for width in [1100.0, 800.0, 520.0, 316.0] {
+            let ctx = context();
+            let run = || {
+                let mut scope = Rect::NOTHING;
+                let output = ctx.run(input(width, 2400.0), |ctx| {
+                    let rect = drawer_rect(ctx.content_rect(), Side::Right, DRAWER_WIDTH,
+                                           true, 1.0);
+                    manual_drawer(ctx, &palette,
+                                  Sheet { rect, side: Side::Right, fill: palette.surface });
+                    egui::CentralPanel::default().frame(egui::Frame::NONE)
+                        .show(ctx, |ui| scope = ui.max_rect());
+                });
+                (scope, output)
+            };
+            run();
+            run();
+            let (scope, output) = run();
+            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 2400.0));
+            assert_eq!(scope, window, "the scope is the window at {width}");
+            let drawer = ctx.memory(|memory| memory.area_rect(Id::new("manual")))
+                .expect("the manual is an area");
+            assert_eq!(drawer, drawer_rect(window, Side::Right, DRAWER_WIDTH, true, 1.0),
+                       "the manual is the right drawer at {width}");
+            let texts = painted_text(&output);
+            assert!(texts.iter().any(|t| t.text == "Manual"), "its head at {width}");
+            assert!(texts.iter().any(|t| t.text.contains("XY")),
+                    "its prose is painted at {width}");
+            for text in &texts {
+                assert!(text.clip.expand(0.5).contains_rect(text.rect),
+                        "`{}` cut by its clip at {width}: {:?} in {:?}",
+                        text.text, text.rect, text.clip);
+                assert!(drawer.expand(0.5).contains_rect(text.rect),
+                        "`{}` past the drawer at {width}", text.text);
+            }
+        }
+        let mut words: Vec<String> = manual_prose().into_iter().map(|(_, p)| p).collect();
+        words.extend(MANUAL_KEYS.iter().map(|(k, w)| format!("{k} {w}")));
+        for line in &words {
+            for gone in ["toolbar", "sidebar", "Pin", "(or press M)", "combo", "panel"] {
+                assert!(!line.contains(gone), "the manual still says `{gone}`: {line}");
+            }
+        }
+        assert!(words[0].contains("MODE chip in the strip"), "{}", words[0]);
+    }
+
+    /// Item 33: the right drawer holds one thing; asking for the other
+    /// swaps it, and closing keeps what it showed for the slide out.
+    #[test]
+    fn the_right_drawer_holds_the_settings_or_the_manual() {
+        // the settings are open; the book is clicked: the manual
+        assert_eq!(right_drawer(true, true, false), (true, false, true));
+        // the manual is open; the gear is clicked: the settings
+        assert_eq!(right_drawer(true, true, true), (false, true, false));
+        assert_eq!(right_drawer(true, false, false), (true, false, true));
+        assert_eq!(right_drawer(false, true, true), (false, true, false));
+        assert_eq!(right_drawer(false, false, true), (false, false, true));
+        assert_eq!(right_drawer(false, false, false), (false, false, false));
     }
 }
