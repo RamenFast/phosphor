@@ -238,6 +238,7 @@ impl Shell {
             || self.settings_panel_open
             || self.player.panel_open
             || self.manual_open
+            || self.keys_card_open
             || self.mix_panel_open
             || self.kit_editor.is_some()
             || self.postcard_dialog.is_some()
@@ -544,6 +545,22 @@ impl Shell {
             self.actions.push(UiAction::CaptureOff);
         }
         self.mix_panel_open = open;
+    }
+
+    /// The keys card (item 32, design 3.11): its wash and the card;
+    /// a click on the wash closes it, its foot opens the manual.
+    pub(crate) fn ui_keys_card(&mut self, ctx: &egui::Context) {
+        if !self.keys_card_open {
+            return;
+        }
+        let out = crate::keys_card::keys_card(ctx, &self.active_palette);
+        if out.closed {
+            self.keys_card_open = false;
+        }
+        if out.manual {
+            self.keys_card_open = false;
+            self.manual_open = true;
+        }
     }
 
     /// The Manual in the right drawer (item 33, design 3.11): the

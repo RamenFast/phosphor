@@ -1,0 +1,272 @@
+//! The keys card (design 3.11, item 32): `?`, `H` or F1 shows every
+//! single key on one card, centred over a 40 % black wash on the scope.
+//! The same key, Esc or a click on the wash closes it; its foot opens
+//! the manual. The manual's own keys table reads from `KEYS` too, so
+//! the two never disagree.
+
+use egui::text::LayoutJob;
+use egui::{pos2, vec2, Color32, FontId, Id, Rect, Sense, Stroke, Ui};
+
+use crate::controls::{data_font, label_job};
+use crate::theme::Palette;
+
+/// The card's width in a window wide enough for it.
+pub(crate) const CARD_WIDTH: f32 = 520.0;
+/// The least room the card leaves at a narrow window's edges.
+const MARGIN: f32 = 12.0;
+/// The card's padding inside its line.
+const PAD: f32 = 16.0;
+/// The key column; the action column takes the rest.
+const KEY_COLUMN: f32 = 96.0;
+/// A head's row, its hairline at the bottom (the section head's look).
+const HEAD: f32 = 28.0;
+/// The space over every head but the first.
+const HEAD_GAP: f32 = 8.0;
+/// A key's row, unless its action wraps.
+const ROW: f32 = 22.0;
+/// The foot's row under its hairline.
+const FOOT: f32 = 28.0;
+/// The wash over the scope: black at 40 %.
+pub(crate) const WASH: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 102);
+
+/// Every single key under its head (design 3.11): the key as the
+/// keyboard reads it, then what it does.
+pub(crate) const KEYS: [(&str, &[(&str, &str)]); 4] = [
+    ("Play", &[
+        ("Space", "play / pause · capture on or off"),
+        ("O", "open an audio file"),
+        ("L", "playlist drawer"),
+        ("D", "compose — draw a shape"),
+    ]),
+    ("View", &[
+        ("G", "graticule"),
+        ("F", "fps → nerd HUD → off"),
+        ("← → ↑ ↓", "orbit a 3D view"),
+    ]),
+    ("Capture", &[
+        ("S", "snapshot"),
+        ("C", "10 s clip"),
+    ]),
+    ("Window", &[
+        ("M", "mini"),
+        ("P", "float above other windows"),
+        ("F11", "fullscreen"),
+        ("? · H · F1", "this card"),
+        ("Esc", "close what is open · leave compose, fullscreen, the mini · \
+                 else quit"),
+        ("Q", "quit"),
+    ]),
+];
+
+/// The foot's words: where the rest is.
+pub(crate) const FOOT_TEXT: &str = "The manual: the book in the strip ›";
+
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct CardOut {
+    /// the wash was clicked
+    pub closed: bool,
+    /// the foot was clicked: open the manual
+    pub manual: bool,
+}
+
+fn body_font() -> FontId {
+    FontId::proportional(14.0)
+}
+
+fn wrapped(text: &str, font: FontId, color: Color32, width: f32) -> LayoutJob {
+    LayoutJob::simple(text.to_owned(), font, color, width)
+}
+
+/// The card's width in `window`: 520, or the window less its margins.
+pub(crate) fn card_width(window: Rect) -> f32 {
+    CARD_WIDTH.min(window.width() - 2.0 * MARGIN).max(0.0)
+}
+
+/// The keys card over the whole window: the wash, then the card.
+pub(crate) fn keys_card(ctx: &egui::Context, palette: &Palette) -> CardOut {
+    let window = ctx.content_rect();
+    egui::Area::new(Id::new("keys-card"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(window.min)
+        .movable(false)
+        .default_size(window.size())
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| card(ui, palette, window)).inner
+}
+
+fn card(ui: &mut Ui, palette: &Palette, window: Rect) -> CardOut {
+    let mut out = CardOut::default();
+    ui.set_clip_rect(window);
+    let wash = ui.allocate_rect(window, Sense::click());
+    ui.painter().rect_filled(window, 0.0, WASH);
+    let width = card_width(window);
+    let action_width = width - 2.0 * PAD - KEY_COLUMN;
+    // lay the rows out first: the card's height is theirs
+    let painter = ui.painter().clone();
+    let groups: Vec<_> = KEYS.iter().map(|(head, keys)| {
+        let rows: Vec<_> = keys.iter().map(|(key, what)| {
+            let key = painter.layout_job(wrapped(key, data_font(), palette.ink_2,
+                                                  KEY_COLUMN - 8.0));
+            let what = painter.layout_job(wrapped(what, body_font(), palette.ink,
+                                                   action_width));
+            let height = ROW.max(what.size().y + 4.0);
+            (key, what, height)
+        }).collect();
+        (painter.layout_job(label_job(head, palette.ink_2)), rows)
+    }).collect();
+    let height = 2.0 * PAD + FOOT + 1.0 + HEAD_GAP
+        + groups.iter().enumerate().map(|(i, (_, rows))| {
+            HEAD + if i > 0 { HEAD_GAP } else { 0.0 }
+                + rows.iter().map(|(_, _, h)| h).sum::<f32>()
+        }).sum::<f32>();
+    let size = vec2(width, height.min(window.height() - 2.0 * MARGIN).max(0.0));
+    let mut rect = Rect::from_center_size(window.center(), size);
+    rect = rect.translate(vec2(0.0, (window.top() + MARGIN - rect.top()).max(0.0)));
+    let card = ui.allocate_rect(rect, Sense::click());
+    painter.rect(rect, 0.0, palette.surface, Stroke::new(1.0, palette.line_strong),
+                 egui::StrokeKind::Inside);
+    let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(window));
+    let left = rect.left() + PAD;
+    let right = rect.right() - PAD;
+    let mut y = rect.top() + PAD;
+    for (i, (head, rows)) in groups.into_iter().enumerate() {
+        if i > 0 {
+            y += HEAD_GAP;
+        }
+        painter.galley(pos2(left, y + (HEAD - head.size().y) / 2.0), head, palette.ink_2);
+        painter.hline(left..=right, y + HEAD - 0.5, Stroke::new(1.0, palette.line));
+        y += HEAD;
+        for (key, what, height) in rows {
+            painter.galley(pos2(left, y + (ROW - key.size().y) / 2.0), key, palette.ink_2);
+            // one line sits in the row's middle; a wrapped one starts
+            // at the key's line
+            let top = if what.size().y < ROW { (ROW - what.size().y) / 2.0 } else { 2.0 };
+            painter.galley(pos2(left + KEY_COLUMN, y + top), what, palette.ink);
+            y += height;
+        }
+    }
+    y += HEAD_GAP;
+    painter.hline(left..=right, y + 0.5, Stroke::new(1.0, palette.line));
+    y += 1.0;
+    let foot = Rect::from_min_max(pos2(left, y), pos2(right, y + FOOT))
+        .intersect(rect.shrink(1.0));
+    let galley = painter.layout_job(wrapped(FOOT_TEXT, body_font(), palette.accent,
+                                            right - left));
+    painter.galley(pos2(left, foot.center().y - galley.size().y / 2.0), galley,
+                   palette.accent);
+    let link = ui.interact(foot, Id::new("keys-card-foot"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    out.manual = link.clicked();
+    out.closed = wash.clicked() && !card.clicked();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawer::tests::{context, input, painted_text};
+
+    fn frame(ctx: &egui::Context, raw: egui::RawInput) -> (egui::FullOutput, CardOut) {
+        let palette = crate::theme::palette("blossom-dark");
+        let mut out = CardOut::default();
+        let output = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |_| ());
+            out = keys_card(ctx, &palette);
+        });
+        (output, out)
+    }
+
+    /// The card's painted body: the surface rect with its 1 px line.
+    fn card_rect(output: &egui::FullOutput, palette: &Palette) -> Rect {
+        output.shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if shape.fill == palette.surface
+                && shape.stroke == Stroke::new(1.0, palette.line_strong) => Some(shape.rect),
+            _ => None,
+        }).expect("the card is painted")
+    }
+
+    /// Item 32 (design 3.11): the card is centred, 520 wide or the
+    /// window less 12 a side, over a 40 % black wash on the whole
+    /// window painted under it; its four heads come in order, every
+    /// key and action is painted whole inside the card, keys in one
+    /// column and actions in another, and the foot names the manual.
+    #[test]
+    fn the_keys_card_reads_whole_at_every_width() {
+        let palette = crate::theme::palette("blossom-dark");
+        for width in [1100.0, 800.0, 520.0, 316.0] {
+            let ctx = context();
+            frame(&ctx, input(width, 700.0));
+            let (output, _) = frame(&ctx, input(width, 700.0));
+            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0));
+            let card = card_rect(&output, &palette);
+            assert_eq!(card.width(), CARD_WIDTH.min(width - 24.0), "at {width}");
+            assert!((card.center() - window.center()).length() < 0.01,
+                    "centred at {width}: {card:?}");
+            assert!(window.contains_rect(card), "inside the window at {width}");
+            let fills: Vec<(Rect, Color32)> = output.shapes.iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape) => Some((shape.rect, shape.fill)),
+                    _ => None,
+                }).collect();
+            let wash = fills.iter().position(|(r, f)| *f == WASH && *r == window)
+                .expect("the wash covers the window");
+            let body = fills.iter().position(|(r, _)| *r == card).unwrap();
+            assert!(wash < body, "the wash is under the card");
+            assert_eq!(WASH.a(), 102, "40 % of 255");
+            let texts = painted_text(&output);
+            for text in &texts {
+                assert!(card.contains_rect(text.rect),
+                        "`{}` past the card at {width}: {:?}", text.text, text.rect);
+                assert!(text.clip.expand(0.5).contains_rect(text.rect),
+                        "`{}` cut at {width}", text.text);
+            }
+            // glyphs are read back without telling a space from none
+            let at = |needle: &str| texts.iter()
+                .find(|t| t.text.replace(' ', "") == needle.replace(' ', ""))
+                .unwrap_or_else(|| panic!("`{needle}` is painted at {width}")).rect;
+            let heads: Vec<f32> = ["PLAY", "VIEW", "CAPTURE", "WINDOW"].iter()
+                .map(|head| at(head).top()).collect();
+            assert!(heads.windows(2).all(|pair| pair[0] < pair[1]), "{heads:?}");
+            let key_x = at("Space").left();
+            let action_x = at("graticule").left();
+            for (_, keys) in KEYS {
+                for (key, _) in keys {
+                    assert_eq!(at(key).left(), key_x,
+                               "`{key}` in the key column at {width}");
+                }
+            }
+            assert_eq!(at("snapshot").left(), action_x);
+            assert!(texts.iter().any(|t| t.text.contains("manual")), "the foot");
+        }
+    }
+
+    /// Item 32: a click on the foot asks for the manual, a click on the
+    /// wash closes the card, a click on the card itself does neither.
+    #[test]
+    fn the_foot_opens_the_manual_and_the_wash_closes() {
+        let palette = crate::theme::palette("blossom-dark");
+        let ctx = context();
+        frame(&ctx, input(1100.0, 700.0));
+        let (output, _) = frame(&ctx, input(1100.0, 700.0));
+        let card = card_rect(&output, &palette);
+        let foot = painted_text(&output).into_iter()
+            .find(|t| t.text.contains("manual")).unwrap().rect;
+        let run = |at: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at, button: egui::PointerButton::Primary, pressed,
+                modifiers: Default::default(),
+            };
+            let mut raw = input(1100.0, 700.0);
+            raw.events = vec![egui::Event::PointerMoved(at)];
+            frame(&ctx, raw.clone());
+            raw.events = vec![press(true)];
+            frame(&ctx, raw.clone());
+            raw.events = vec![press(false)];
+            frame(&ctx, raw).1
+        };
+        assert_eq!(run(foot.center()), CardOut { closed: false, manual: true });
+        assert_eq!(run(pos2(20.0, 20.0)), CardOut { closed: true, manual: false });
+        assert_eq!(run(card.center()), CardOut::default());
+    }
+}

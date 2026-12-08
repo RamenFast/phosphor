@@ -638,24 +638,6 @@ pub(crate) fn manual_prose() -> [(&'static str, String); 6] {
     ]
 }
 
-/// The manual's keys table: the key as the keyboard reads it, then
-/// what it does.
-pub(crate) const MANUAL_KEYS: [(&str, &str); 13] = [
-    ("Space", "play/pause · capture toggle"),
-    ("O", "open audio file"),
-    ("M", "mini view"),
-    ("F11", "fullscreen scope"),
-    ("D", "compose — draw a shape"),
-    ("S / C", "snapshot / 10 s clip"),
-    ("G", "graticule"),
-    ("F", "fps → nerd HUD → off"),
-    ("L", "playlist drawer"),
-    ("P", "float above other windows"),
-    ("←/→", "seek · playlist"),
-    ("Esc", "leave compose/fullscreen/mini"),
-    ("Q", "quit"),
-];
-
 pub(crate) const MANUAL_URL: &str =
     "https://github.com/RamenFast/phosphor/blob/master/docs/MANUAL.md";
 
@@ -690,15 +672,25 @@ pub(crate) fn manual_drawer(ctx: &egui::Context, palette: &Palette, sheet: Sheet
                 text(ui, &prose);
             }
             section_head(ui, palette, "Keys");
-            egui::Grid::new("manual-keys").num_columns(2).spacing([18.0, 3.0])
-                .show(ui, |ui| {
-                    for (key, what) in MANUAL_KEYS {
-                        ui.label(egui::RichText::new(key)
-                            .font(crate::controls::data_font()).color(palette.ink_2));
-                        text(ui, what);
-                        ui.end_row();
-                    }
-                });
+            // the keys card's table, so the two never disagree; the
+            // action wraps in its column
+            let key_column = 96.0;
+            for (key, what) in crate::keys_card::KEYS.iter()
+                .flat_map(|(_, keys)| keys.iter().copied())
+            {
+                let width = ui.available_width();
+                let key = ui.painter().layout_job(LayoutJob::simple(key.to_owned(),
+                    crate::controls::data_font(), palette.ink_2, key_column - 8.0));
+                let what = ui.painter().layout_job(LayoutJob::simple(what.to_owned(),
+                    body_font(), palette.ink, width - key_column));
+                let (rect, _) = ui.allocate_exact_size(
+                    vec2(width, what.size().y.max(key.size().y)), Sense::hover());
+                // the key sits on the action's first line
+                let line = what.size().y.min(key.size().y.max(18.0));
+                ui.painter().galley(rect.min + vec2(0.0, ((line - key.size().y) / 2.0).max(0.0)),
+                                    key, palette.ink_2);
+                ui.painter().galley(rect.min + vec2(key_column, 0.0), what, palette.ink);
+            }
             section_head(ui, palette, "Agents & the full story");
             text(ui, "Phosphor is drivable without pixels: `phosphor probe`, `ctl`, \
                       `tap` — see `phosphor schema` or docs/AGENTS.md. The full manual \
@@ -2194,7 +2186,8 @@ pub(crate) mod tests {
             }
         }
         let mut words: Vec<String> = manual_prose().into_iter().map(|(_, p)| p).collect();
-        words.extend(MANUAL_KEYS.iter().map(|(k, w)| format!("{k} {w}")));
+        words.extend(crate::keys_card::KEYS.iter().flat_map(|(_, keys)| keys.iter())
+            .map(|(k, w)| format!("{k} {w}")));
         for line in &words {
             for gone in ["toolbar", "sidebar", "Pin", "(or press M)", "combo", "panel"] {
                 assert!(!line.contains(gone), "the manual still says `{gone}`: {line}");

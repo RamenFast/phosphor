@@ -83,6 +83,8 @@ enum KeyCommand {
     Quit,
     FullscreenToggle,
     Escape,
+    /// `?`, `H` or F1: the keys card (item 32)
+    KeysCard,
 }
 
 fn key_command(key: &Key) -> Option<KeyCommand> {
@@ -108,25 +110,48 @@ fn key_command(key: &Key) -> Option<KeyCommand> {
         (_, Some('l')) => Some(KeyCommand::PlaylistToggle),
         (_, Some('f')) => Some(KeyCommand::FpsToggle),
         (_, Some('q')) => Some(KeyCommand::Quit),
+        (_, Some('?' | 'h')) => Some(KeyCommand::KeysCard),
+        (Key::Named(NamedKey::F1), _) => Some(KeyCommand::KeysCard),
         (Key::Named(NamedKey::F11), _) => Some(KeyCommand::FullscreenToggle),
         (Key::Named(NamedKey::Escape), _) => Some(KeyCommand::Escape),
         _ => None,
     }
 }
 
-/// The Escape cascade: compose → fullscreen → mini → close.
+/// The Escape cascade: what lies over the scope closes first, the
+/// topmost first (the keys card, the right drawer, the playlist
+/// drawer), then compose → fullscreen → mini → close. With nothing
+/// open in the plain window Esc still quits.
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum EscapeStep {
+    CloseKeysCard,
+    CloseRightDrawer,
+    ClosePlaylist,
     LeaveCompose,
     LeaveFullscreen,
     LeaveMini,
     Close,
 }
 
-fn escape_step(composing: bool, fullscreen: bool, mini: bool)
+/// What is open over the scope: the keys card, the right drawer
+/// (settings or manual), the playlist drawer.
+#[derive(Default, Clone, Copy)]
+struct Over {
+    keys_card: bool,
+    right: bool,
+    playlist: bool,
+}
+
+fn escape_step(over: Over, composing: bool, fullscreen: bool, mini: bool)
     -> EscapeStep
 {
-    if composing {
+    if over.keys_card {
+        EscapeStep::CloseKeysCard
+    } else if over.right {
+        EscapeStep::CloseRightDrawer
+    } else if over.playlist {
+        EscapeStep::ClosePlaylist
+    } else if composing {
         EscapeStep::LeaveCompose
     } else if fullscreen {
         EscapeStep::LeaveFullscreen
@@ -237,10 +262,35 @@ impl Shell {
             Some(KeyCommand::FullscreenToggle) => {
                 self.actions.push(UiAction::FullscreenToggle);
             }
+            // the mini shows no card: it is a picture, not a desk
+            Some(KeyCommand::KeysCard) if self.is_mini => {}
+            Some(KeyCommand::KeysCard) => {
+                self.keys_card_open = !self.keys_card_open;
+            }
             Some(KeyCommand::Escape) => {
-                match escape_step(self.composing, self.is_fullscreen,
+                // the drawers and the card are not drawn in the mini,
+                // so there they are not over anything
+                let over = if self.is_mini {
+                    Over::default()
+                } else {
+                    Over {
+                        keys_card: self.keys_card_open,
+                        right: self.settings_panel_open || self.manual_open,
+                        playlist: self.player.panel_open,
+                    }
+                };
+                match escape_step(over, self.composing, self.is_fullscreen,
                                   self.is_mini)
                 {
+                    EscapeStep::CloseKeysCard => self.keys_card_open = false,
+                    EscapeStep::CloseRightDrawer => {
+                        self.settings_panel_open = false;
+                        self.manual_open = false;
+                    }
+                    EscapeStep::ClosePlaylist => {
+                        self.player.panel_open = false;
+                        self.settings.playlist_panel_open = false;
+                    }
                     EscapeStep::LeaveCompose => {
                         self.actions.push(UiAction::ComposeToggle);
                     }
@@ -287,6 +337,10 @@ mod tests {
             (character("q"), KeyCommand::Quit),
             (Key::Named(NamedKey::F11), KeyCommand::FullscreenToggle),
             (Key::Named(NamedKey::Escape), KeyCommand::Escape),
+            (character("?"), KeyCommand::KeysCard),
+            (character("h"), KeyCommand::KeysCard),
+            (character("H"), KeyCommand::KeysCard),
+            (Key::Named(NamedKey::F1), KeyCommand::KeysCard),
         ];
         for (key, command) in expectations {
             assert_eq!(key_command(key), Some(*command),
@@ -296,16 +350,45 @@ mod tests {
         assert_eq!(key_command(&Key::Named(NamedKey::Enter)), None);
     }
 
+    /// Item 32: `?`, `H` (both cases) and F1 are bound, and none of
+    /// them took a key that was bound before.
+    #[test]
+    fn the_help_keys_are_bound() {
+        for key in [character("?"), character("h"), character("H"),
+                    Key::Named(NamedKey::F1)] {
+            assert!(key_command(&key).is_some(), "{key:?} does nothing");
+        }
+    }
+
     #[test]
     fn escape_cascade_order_is_compose_fullscreen_mini_close() {
+        let none = Over::default();
         // compose wins even in fullscreen; fullscreen beats mini
-        assert_eq!(escape_step(true, true, true),
+        assert_eq!(escape_step(none, true, true, true),
                    EscapeStep::LeaveCompose);
-        assert_eq!(escape_step(false, true, true),
+        assert_eq!(escape_step(none, false, true, true),
                    EscapeStep::LeaveFullscreen);
-        assert_eq!(escape_step(false, false, true),
+        assert_eq!(escape_step(none, false, false, true),
                    EscapeStep::LeaveMini);
-        assert_eq!(escape_step(false, false, false), EscapeStep::Close);
+        assert_eq!(escape_step(none, false, false, false), EscapeStep::Close);
+    }
+
+    /// Item 32: what lies over the scope closes before anything else
+    /// on the ladder, the topmost first: the keys card, then the right
+    /// drawer (settings or manual), then the playlist drawer.
+    #[test]
+    fn escape_closes_what_is_over_the_scope_first() {
+        let all = Over { keys_card: true, right: true, playlist: true };
+        for (composing, fullscreen) in [(true, true), (false, true), (false, false)] {
+            assert_eq!(escape_step(all, composing, fullscreen, false),
+                       EscapeStep::CloseKeysCard);
+            assert_eq!(escape_step(Over { keys_card: false, ..all }, composing,
+                                   fullscreen, false),
+                       EscapeStep::CloseRightDrawer);
+            assert_eq!(escape_step(Over { playlist: true, ..Over::default() },
+                                   composing, fullscreen, false),
+                       EscapeStep::ClosePlaylist);
+        }
     }
 
     #[test]

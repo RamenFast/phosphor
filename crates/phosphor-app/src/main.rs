@@ -29,6 +29,7 @@ mod envelope;
 mod exports;
 mod feed;
 mod keyboard;
+mod keys_card;
 mod kit;
 mod menu;
 mod mpris;

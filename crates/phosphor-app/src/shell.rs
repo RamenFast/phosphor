@@ -540,6 +540,8 @@ pub struct Shell {
     /// the right drawer held the manual last, not the settings; it
     /// keeps showing it while it slides out (item 33)
     pub(crate) right_shows_manual: bool,
+    /// the keys card (`?`, `H`, F1) is over the scope (item 32)
+    pub(crate) keys_card_open: bool,
     /// apps ticked in the light-streams panel (combo ids)
     pub(crate) mix_selection: std::collections::HashSet<String>,
     pub(crate) active_palette: crate::theme::Palette,
@@ -802,6 +804,7 @@ impl Shell {
             mix_panel_open: false,
             drawers_were: (false, false),
             right_shows_manual: false,
+            keys_card_open: false,
             mix_selection: Default::default(),
             active_palette: crate::theme::palette("blossom"),
             // a startup note (the unreadable-settings warning) holds at
@@ -3771,6 +3774,11 @@ impl Shell {
             self.ui_kit_editor(ctx);
             self.ui_postcard_dialog(ctx);
             self.ui_mix_panel(ctx);
+            // the keys card lies over the drawers and the dialogs, on
+            // its wash (item 32); the mini shows none
+            if !hide_chrome {
+                self.ui_keys_card(ctx);
+            }
             // the photosensitivity prompt outranks the fullscreen
             // hide: a safety question is never deferred
             self.ui_epilepsy_prompt(ctx);
