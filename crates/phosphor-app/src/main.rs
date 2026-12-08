@@ -19,6 +19,7 @@ use std::process::ExitCode;
 
 mod agent;
 mod bench;
+mod caps;
 mod chrome;
 mod compose;
 mod control;

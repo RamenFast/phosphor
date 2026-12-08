@@ -765,7 +765,7 @@ fn schema_document() -> Value {
                     "target": {"args": {"id": "integer|string"},
                                "note": "mix:app:a+app:b folds several \
                                         app streams into one beam"},
-                    "raise": {"args": {}, "note": "focus + deiconify the window"},
+                    "raise": {"args": {}, "note": "focus + deiconify the window; result.raised is false, with a reason and a fix, where the window system forbids it (native Wayland)"},
                     "open": {"args": {"path": "audio file path"},
                              "note": "load into the player and focus"},
                     "snapshot": {"args": {}, "note": "reply deferred until PNG lands"},

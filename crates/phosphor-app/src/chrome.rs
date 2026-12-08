@@ -119,8 +119,10 @@ impl Shell {
             }
             if self.settings.show_pin_button
                 && self.bevel_toggle(ui, icon::PUSH_PIN,
-                                     self.settings.pinned,
-                                     "Pin above other windows (P)")
+                                     self.settings.pinned
+                                         && self.caps.can_stack,
+                                     self.caps.pin_refusal().unwrap_or(
+                                         "Pin above other windows (P)"))
             {
                 self.actions.push(UiAction::PinToggle);
             }
@@ -2017,9 +2019,12 @@ impl Shell {
                 self.request_menu_close(ui);
             }
             if !compact {
-                let mut pinned = self.settings.pinned;
-                if ui.checkbox(&mut pinned, "Pin above  (P)")
+                let refusal = self.caps.pin_refusal();
+                let mut pinned = self.settings.pinned && refusal.is_none();
+                if ui.add_enabled(refusal.is_none(),
+                        egui::Checkbox::new(&mut pinned, "Pin above  (P)"))
                     .on_hover_text("Keeps Phosphor over every other window")
+                    .on_disabled_hover_text(refusal.unwrap_or_default())
                     .clicked() {
                     self.actions.push(UiAction::PinToggle);
                     self.request_menu_close(ui);
@@ -2027,25 +2032,31 @@ impl Shell {
             }
             ui.separator();
             if self.is_mini {
-                ui.menu_button("Align", |ui| {
-                    // icon-font arrows (the box-drawing glyphs were
-                    // tofu candidates in the loaded faces)
-                    let corners = [
-                        (icon::ARROW_UP_LEFT, "Top left", 0.0, 0.0),
-                        (icon::ARROW_UP_RIGHT, "Top right", 1.0, 0.0),
-                        (icon::ARROW_DOWN_LEFT, "Bottom left", 0.0, 1.0),
-                        (icon::ARROW_DOWN_RIGHT, "Bottom right", 1.0, 1.0),
-                        (icon::SQUARE, "Center", 0.5, 0.5),
-                    ];
-                    for (glyph, label, fx, fy) in corners {
-                        if ui.button(format!("{glyph}  {label}")).clicked()
-                        {
-                            self.actions.push(
-                                UiAction::AlignMini(fx, fy));
-                            self.request_menu_close(ui);
+                // Align needs a window the app can place and a work
+                // area to place it in (caps.rs): hidden elsewhere.
+                if self.caps.can_position && self.caps.has_workarea {
+                    ui.menu_button("Align", |ui| {
+                        // icon-font arrows (the box-drawing glyphs were
+                        // tofu candidates in the loaded faces)
+                        let corners = [
+                            (icon::ARROW_UP_LEFT, "Top left", 0.0, 0.0),
+                            (icon::ARROW_UP_RIGHT, "Top right", 1.0, 0.0),
+                            (icon::ARROW_DOWN_LEFT, "Bottom left", 0.0, 1.0),
+                            (icon::ARROW_DOWN_RIGHT, "Bottom right", 1.0,
+                             1.0),
+                            (icon::SQUARE, "Center", 0.5, 0.5),
+                        ];
+                        for (glyph, label, fx, fy) in corners {
+                            if ui.button(format!("{glyph}  {label}"))
+                                .clicked()
+                            {
+                                self.actions.push(
+                                    UiAction::AlignMini(fx, fy));
+                                self.request_menu_close(ui);
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 // four FLAT items, not nested (v3 port gotcha)
                 for (label, size) in MINI_SIZE_PRESETS {
                     if ui.button(format!("Mini size: {label}")).clicked() {

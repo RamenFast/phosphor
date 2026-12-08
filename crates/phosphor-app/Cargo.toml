@@ -52,3 +52,6 @@ png.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 zbus.workspace = true
 egui-phosphor = "0.11"
+# caps.rs: one registry roundtrip to learn whether the compositor offers
+# wlr-layer-shell. Already in the lock tree through winit.
+wayland-client = "0.31"

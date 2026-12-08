@@ -430,6 +430,9 @@ pub struct Shell {
     renderer_choice: RendererChoice,
 
     graphics: Option<Graphics>,
+    /// what this session's window system lets the app do; decided when
+    /// the main window is created (caps.rs)
+    pub(crate) caps: crate::caps::Caps,
     pub(crate) scope_rect: egui::Rect,
     pub(crate) actions: Vec<UiAction>,
     pub(crate) target_cache: Vec<phosphor_audio::CaptureTarget>,
@@ -678,6 +681,7 @@ impl Shell {
             computer,
             renderer_choice,
             graphics: None,
+            caps: crate::caps::Caps::NONE,
             scope_rect: egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
             actions: Vec::new(),
@@ -809,13 +813,18 @@ impl Shell {
             event_loop.create_window(attributes).expect("window"));
         geom_log!("launch: created at outer {:?} inner {:?}",
                   window.outer_position().ok(), window.inner_size());
+        self.caps = crate::caps::Caps::detect(&window);
+        geom_log!("launch: {:?}", self.caps);
         // the launch restore obeys the convergence law too: a one-shot
         // with_position loses to a WM placing windows under load. The
         // goal is position-only — size rides the create request (and
         // goal sizes are PHYSICAL; the attribute was logical, so on
         // HiDPI a size goal here would fight the scale factor).
-        if let (Some(x), Some(y)) =
-            (self.settings.window_x, self.settings.window_y)
+        // Only where the app can place its window: a position goal can
+        // never settle on Wayland, it would re-apply for its whole 5 s.
+        if self.caps.can_position
+            && let (Some(x), Some(y)) =
+                (self.settings.window_x, self.settings.window_y)
         {
             self.geometry_goal = Some(GeometryGoal {
                 size: window.inner_size(),
@@ -1262,8 +1271,12 @@ impl Shell {
                     }
                 }
                 UiAction::PinToggle => {
-                    self.settings.pinned = !self.settings.pinned;
-                    self.apply_window_level(graphics);
+                    if let Some(why) = self.caps.pin_refusal() {
+                        self.toast_now(why);
+                    } else {
+                        self.settings.pinned = !self.settings.pinned;
+                        self.apply_window_level(graphics);
+                    }
                 }
                 UiAction::FullscreenToggle => {
                     // same courtesy as MiniToggle: no menu survives a
@@ -1639,7 +1652,20 @@ impl Shell {
                     if let Some(graphics) = &self.graphics {
                         graphics.window.set_minimized(false);
                         graphics.window.focus_window();
-                        json!({"status": "ok", "verb": "raise"})
+                        // status stays ok: a second launch forwards
+                        // here and must not start another instance.
+                        // The result says what really happened.
+                        if self.caps.can_focus {
+                            json!({"status": "ok", "verb": "raise",
+                                   "result": {"raised": true}})
+                        } else {
+                            json!({"status": "ok", "verb": "raise",
+                                   "result": {
+                                       "raised": false,
+                                       "reason": "this window system does not let an app raise or focus its own window",
+                                       "fix": "focus it from the compositor, for sway: swaymsg '[app_id=phosphor] focus'",
+                                   }})
+                        }
                     } else {
                         json!({
                             "status": "error",
@@ -1926,9 +1952,10 @@ impl Shell {
             graphics.request_size(goal_size);
             self.geometry_goal = Some(GeometryGoal {
                 size: goal_size,
-                position: match (self.settings.mini_x,
+                position: match (self.caps.can_position,
+                                 self.settings.mini_x,
                                  self.settings.mini_y) {
-                    (Some(x), Some(y)) => Some(
+                    (true, Some(x), Some(y)) => Some(
                         winit::dpi::PhysicalPosition::new(
                             x as i32, y as i32)),
                     _ => None,
@@ -2036,6 +2063,9 @@ impl Shell {
     /// flush to it; position persisted.
     fn snap_mini_to_edges(&mut self, graphics: &Graphics) {
         const SNAP: i32 = 32;
+        if !self.caps.has_workarea || !self.caps.can_position {
+            return;
+        }
         let Some((area_x, area_y, area_w, area_h)) = self.workarea_cached()
         else { return };
         let window = &graphics.window;
@@ -2070,6 +2100,9 @@ impl Shell {
     /// v3 _align_mini: fraction of the work area, position persisted.
     fn align_mini(&mut self, graphics: &Graphics, fraction_x: f32,
                   fraction_y: f32) {
+        if !self.caps.has_workarea || !self.caps.can_position {
+            return;
+        }
         let Some((area_x, area_y, area_w, area_h)) = Self::workarea()
         else { return };
         let size = graphics.window.outer_size();
