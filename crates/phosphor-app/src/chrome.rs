@@ -73,14 +73,11 @@ pub struct PostcardState {
 }
 
 impl Shell {
-    /// The strip (design 3.1, item 25): one 36 px row in place of the
-    /// toolbar and the slider row. Drawn by `controls::strip`; this
-    /// builds its model and applies what it hands back.
-    pub(crate) fn ui_strip(&mut self, ui: &mut egui::Ui) {
-        use crate::controls::{Readouts, StripEvent, StripModel};
+    /// The source as the strip's chip and the settings' Source row show
+    /// it: the kind's icon, the name, the hover, the targets to pick.
+    pub(crate) fn source_view(&self) -> crate::controls::SourceView {
         use crate::shell::BeamSource;
-        let palette = self.active_palette;
-        let source_glyph = match &self.beam_source {
+        let glyph = match &self.beam_source {
             BeamSource::Player { .. } => icon::FILE_AUDIO,
             BeamSource::Mix { .. } => icon::STACK,
             BeamSource::Capture { combo_id } if combo_id.starts_with("app:") =>
@@ -90,33 +87,47 @@ impl Shell {
             BeamSource::Capture { .. } => icon::MICROPHONE,
             BeamSource::Silent => icon::SPEAKER_X,
         };
-        let source = self.beam_source.combo_label(|id| {
+        let name = self.beam_source.combo_label(|id| {
             self.target_cache.iter()
                 .find(|t| t.combo_id() == id)
                 .map(|t| t.label.clone())
         });
-        let source_hover = match &self.beam_source {
+        let hover = match &self.beam_source {
             BeamSource::Player { path } => path.display().to_string(),
-            _ => format!("{source}\nAPP: one application. OUT: whole \
+            _ => format!("{name}\nAPP: one application. OUT: whole \
                           output. IN: microphone."),
         };
-        let targets: Vec<(String, String)> = self.target_cache.iter()
-            .map(|target| (target.combo_id(), target.label.clone()))
-            .collect();
+        crate::controls::SourceView {
+            glyph, name, hover,
+            targets: self.target_cache.iter()
+                .map(|target| (target.combo_id(), target.label.clone()))
+                .collect(),
+            scoping: match &self.beam_source {
+                BeamSource::Capture { combo_id } => Some(combo_id.clone()),
+                _ => None,
+            },
+            mixing: matches!(&self.beam_source, BeamSource::Mix { .. }),
+        }
+    }
+
+    /// The strip (design 3.1, item 25): one 36 px row in place of the
+    /// toolbar and the slider row. Drawn by `controls::strip`; this
+    /// builds its model and applies what it hands back.
+    pub(crate) fn ui_strip(&mut self, ui: &mut egui::Ui) {
+        use crate::controls::{Readouts, StripEvent, StripModel};
+        let palette = self.active_palette;
+        let source = self.source_view();
         let float_hover = format!("Float (P): {}", self.caps.pin().hint());
         let mut text_ids = std::mem::take(&mut self.text_focus_ids);
         let events = crate::controls::strip(ui, &palette, &StripModel {
             capture_on: self.capture_on,
             beam: crate::theme::beam_ink(self.current_theme().beam_color),
-            source_glyph,
-            source: &source,
-            source_hover: &source_hover,
-            targets: &targets,
-            scoping: match &self.beam_source {
-                BeamSource::Capture { combo_id } => Some(combo_id.as_str()),
-                _ => None,
-            },
-            mixing: matches!(&self.beam_source, BeamSource::Mix { .. }),
+            source_glyph: source.glyph,
+            source: &source.name,
+            source_hover: &source.hover,
+            targets: &source.targets,
+            scoping: source.scoping.as_deref(),
+            mixing: source.mixing,
             mode: &self.settings.display_mode,
             readouts: Readouts {
                 gain: if self.settings.auto_gain { self.effective_gain }
@@ -301,6 +312,7 @@ impl Shell {
     pub(crate) fn ui_settings_panel(&mut self, ctx: &egui::Context,
                                     sheet: crate::drawer::Sheet) {
         let kits = crate::drawer::kit_files();
+        let source = self.source_view();
         let mut text_ids = std::mem::take(&mut self.text_focus_ids);
         let mut view = crate::drawer::SettingsView {
             settings: &mut self.settings,
@@ -311,6 +323,7 @@ impl Shell {
             can_undo: !self.appearance_undo.is_empty(),
             can_redo: !self.appearance_redo.is_empty(),
             kits: &kits,
+            source: &source,
             effective_gain: self.effective_gain,
             float_available: self.caps.has_layer_shell,
             out: Default::default(),
@@ -319,6 +332,10 @@ impl Shell {
         let crate::drawer::SettingsView { actions, out, .. } = view;
         self.text_focus_ids = text_ids;
         self.actions.extend(actions);
+        if out.mix {
+            // the same as the strip's chip: the Mix row opens the mixer
+            self.mix_panel_open = true;
+        }
         if out.undo && let Some(previous) = self.appearance_undo.pop() {
             self.appearance_redo.push(self.appearance_state());
             self.apply_appearance_state(previous);

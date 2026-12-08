@@ -788,17 +788,40 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
 /// The source chip: the kind's icon, then the source's name.
 fn source_chip(ui: &mut Ui, palette: &Palette, model: &StripModel,
                width: f32, events: &mut Vec<StripEvent>) {
+    combo_chip(ui, palette, "target", width,
+               source_text(palette, model.source_glyph, model.source),
+               model.source_hover, |ui| source_list(ui, palette, model.targets,
+                                                    model.scoping, model.mixing,
+                                                    events));
+}
+
+/// What names the source, in the chip and in the settings' Source
+/// row: the kind's icon, then the source's name in the data style.
+pub(crate) fn source_text(palette: &Palette, glyph: &str, name: &str) -> LayoutJob {
     let mut source = LayoutJob::default();
-    source.append(model.source_glyph, 0.0, TextFormat {
+    source.append(glyph, 0.0, TextFormat {
         font_id: FontId::proportional(14.0), color: palette.ink_2,
         valign: Align::Center, ..Default::default()
     });
-    source.append(model.source, 8.0, TextFormat {
+    source.append(name, 8.0, TextFormat {
         font_id: data_font(), color: palette.ink,
         valign: Align::Center, ..Default::default()
     });
-    combo_chip(ui, palette, "target", width, source,
-               model.source_hover, |ui| source_list(ui, palette, model, events));
+    source
+}
+
+/// The source as the shell sees it, owned: what the strip's chip and
+/// the settings' Source row both show and open.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SourceView {
+    pub glyph: &'static str,
+    pub name: String,
+    pub hover: String,
+    /// (combo id, label) of every capture target
+    pub targets: Vec<(String, String)>,
+    /// the target that feeds the beam now, if one does
+    pub scoping: Option<String>,
+    pub mixing: bool,
 }
 
 /// The open source list's least width: a device's name reads whole in
@@ -810,16 +833,18 @@ const SOURCE_LIST_WIDTH: f32 = 280.0;
 /// row, 28 apart (item 21); the head already says the kind, so a row
 /// drops its `APP · `, `OUT · ` or `IN · `. The source feeding the beam
 /// wears the accent bar; nothing does while a file plays (the
-/// ghost-selection bug).
-fn source_list(ui: &mut Ui, palette: &Palette, model: &StripModel,
-               events: &mut Vec<StripEvent>) {
+/// ghost-selection bug). The strip's chip and the settings' Source row
+/// both open this one list.
+pub(crate) fn source_list(ui: &mut Ui, palette: &Palette, targets: &[(String, String)],
+                          scoping: Option<&str>, mixing: bool,
+                          events: &mut Vec<StripEvent>) {
     use crate::drawer::list_row;
     ui.set_min_width(SOURCE_LIST_WIDTH);
     ui.spacing_mut().item_spacing.y = 0.0;
     // grouped: OUT (whole outputs) · APP (one program) · IN
     // (microphones) — a flat list made the three kinds blur
     let mut last_kind = "";
-    for (id, label) in model.targets {
+    for (id, label) in targets {
         let (kind, prefix) = if id.starts_with("app:") {
             ("Applications", "APP · ")
         } else if id.ends_with(".monitor") {
@@ -832,7 +857,7 @@ fn source_list(ui: &mut Ui, palette: &Palette, model: &StripModel,
             last_kind = kind;
         }
         let name = label.strip_prefix(prefix).unwrap_or(label);
-        if list_row(ui, palette, name, model.scoping == Some(id.as_str())).clicked() {
+        if list_row(ui, palette, name, scoping == Some(id.as_str())).clicked() {
             events.push(StripEvent::Target(id.clone()));
         }
     }
@@ -840,7 +865,7 @@ fn source_list(ui: &mut Ui, palette: &Palette, model: &StripModel,
     let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(rule.x_range(), rule.center().y, Stroke::new(1.0, palette.line));
     ui.add_space(ITEM_GAP);
-    if list_row(ui, palette, &format!("{}  Mix several apps…", icon::STACK), model.mixing)
+    if list_row(ui, palette, &format!("{}  Mix several apps…", icon::STACK), mixing)
         .clicked()
     {
         events.push(StripEvent::Mix);
@@ -1874,7 +1899,8 @@ mod tests {
                 .show(ctx, |ui| {
                     ui.set_width(area.width());
                     let mut events = Vec::new();
-                    source_list(ui, &palette, model, &mut events);
+                    source_list(ui, &palette, model.targets, model.scoping,
+                                model.mixing, &mut events);
                 });
         });
         let own = Id::new("source-list").with("move");

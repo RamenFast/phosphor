@@ -393,6 +393,8 @@ pub(crate) struct DrawerOut {
     /// the Custom appearance before this frame's gesture, when the
     /// gesture may have changed it (the shell banks it for undo)
     pub appearance_before: Option<AppearanceState>,
+    /// the Source list's Mix row was picked: the shell opens the mixer
+    pub mix: bool,
 }
 
 /// The settings drawer's view of the world.
@@ -406,6 +408,8 @@ pub(crate) struct SettingsView<'a> {
     pub can_undo: bool,
     pub can_redo: bool,
     pub kits: &'a [PathBuf],
+    /// the source, for the Source row: the strip's chip, at every width
+    pub source: &'a crate::controls::SourceView,
     /// the gain auto gain has set, shown while it is on
     pub effective_gain: f32,
     /// the session can float the scope over a game (layer-shell): the
@@ -875,6 +879,7 @@ impl SettingsView<'_> {
     fn signal(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         section_head(ui, &palette, "Signal");
+        self.source_row(ui);
         self.gain_row(ui);
         let text_ids = &mut *self.text_ids;
         if field_row(ui, &palette, "Glow", |ui| {
@@ -925,6 +930,32 @@ impl SettingsView<'_> {
                  curves\nbetween samples, recovering fine scope-art detail");
         });
         self.kit(ui);
+    }
+
+    /// Source (F2 of the 4.9 look): the strip's source chip as a row, at
+    /// every width, since a narrow strip drops the chip. It shows what
+    /// the chip shows and opens the chip's own list; a pick there does
+    /// what a pick in the chip's does.
+    fn source_row(&mut self, ui: &mut Ui) {
+        use crate::controls::{source_list, source_text, StripEvent};
+        let palette = self.palette;
+        let source = self.source;
+        let mut events = Vec::new();
+        field_row(ui, &palette, "Source", |ui| {
+            field_combo(ui, "settings-source",
+                        source_text(&palette, source.glyph, &source.name), |ui| {
+                source_list(ui, &palette, &source.targets, source.scoping.as_deref(),
+                            source.mixing, &mut events);
+            }).on_hover_text(&source.hover);
+        });
+        for event in events {
+            match event {
+                StripEvent::Target(id) => self.actions.push(UiAction::TargetPicked(id)),
+                StripEvent::Mix => self.out.mix = true,
+                StripEvent::Rescan => self.actions.push(UiAction::RefreshTargets),
+                _ => {}
+            }
+        }
     }
 
     /// Gain with Auto: the Auto cell, then the gain's rail while it is
@@ -1586,11 +1617,13 @@ pub(crate) mod tests {
         let mut ids = HashSet::new();
         let mut prompt = None;
         let kits = [PathBuf::from("/kits/rotate.phoskit")];
+        let source = test_source();
         let mut view = SettingsView {
             settings, palette: crate::theme::palette("blossom-dark"),
             actions: Vec::new(), text_ids: &mut ids,
             epilepsy_prompt: &mut prompt, can_undo: true, can_redo: false,
             kits: &kits, effective_gain: EFFECTIVE, float_available: float,
+            source: &source,
             out: DrawerOut::default(),
         };
         let mut scope = Rect::NOTHING;
@@ -1657,7 +1690,7 @@ pub(crate) mod tests {
     const LOOK: [&str; 11] = ["Beam", "Custom beam", "Colours", "Advance",
         "Transition", "Theme", "Glass", "Glass tint", "Grid", "Grid colour",
         "Black ground"];
-    const SIGNAL: [&str; 8] = ["Gain", "Glow", "Beam energy", "Focus", "Detail",
+    const SIGNAL: [&str; 9] = ["Source", "Gain", "Glow", "Beam energy", "Focus", "Detail",
         "Kit", "Apply kit", ""];
     const WINDOW: [&str; 11] = ["Controls", "Track line", "Notifications", "Stats",
         "Mini size", "Float corner", "Inset x", "Inset y", "Opacity", "Backing",
@@ -1692,11 +1725,11 @@ pub(crate) mod tests {
         for (top, left) in &lefts {
             assert_eq!(*left, column, "the row at {top} starts at one x");
         }
-        // Beam, Advance, Theme, Detail, Kit, Renderer, GPU quality,
-        // Max FPS
+        // Beam, Advance, Theme, Source, Detail, Kit, Renderer, GPU
+        // quality, Max FPS
         let combos = rows.iter()
             .filter(|w| (w.rect.width() - CONTROL_WIDTH).abs() < 0.01).count();
-        assert_eq!(combos, 8, "every combo fills the column");
+        assert_eq!(combos, 9, "every combo fills the column");
         for widget in &rows {
             for other in rows.iter().filter(|o| o.id != widget.id) {
                 assert!(!overlap(widget.rect, other.rect),
@@ -1953,6 +1986,58 @@ pub(crate) mod tests {
         settings_frame(ctx, raw, settings)
     }
 
+    /// Targets as a desk might have them: an output, an app, a mic.
+    pub(crate) fn test_source() -> crate::controls::SourceView {
+        crate::controls::SourceView {
+            glyph: "♪", name: "File".into(), hover: "long.flac".into(),
+            targets: vec![
+                ("alsa_output.desk.monitor".into(), "OUT · Desk speakers".into()),
+                ("app:firefox".into(), "APP · Firefox".into()),
+                ("alsa_input.desk".into(), "IN · Desk mic".into()),
+            ],
+            scoping: None, mixing: false,
+        }
+    }
+
+    /// F2 of the 4.9 look: at every width Source is SIGNAL's first row
+    /// (a narrow strip drops its chip); it opens the chip's own list,
+    /// the same heads and rows, and a pick there is the chip's pick.
+    #[test]
+    fn the_source_row_opens_the_chips_list() {
+        for width in [1100.0, 800.0, 520.0, 320.0] {
+            let ctx = context();
+            let mut settings = Settings::default();
+            let frame = settled_settings(&ctx, input(width, 1600.0), &mut settings);
+            let found = labels(&frame);
+            let signal = found.iter().position(|(t, _)| t == "SIGNAL")
+                .expect("the SIGNAL head");
+            assert_eq!(found.get(signal + 1).map(|(t, _)| t.as_str()), Some("Source"),
+                       "at {width} Source is SIGNAL's first row");
+        }
+        let ctx = context();
+        let mut settings = Settings::default();
+        let frame = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+        let row = labels(&frame).into_iter().find(|(t, _)| t == "Source")
+            .expect("the Source row").1;
+        let column = frame.drawer.left() + INSET + LABEL_WIDTH + COLUMN_GAP;
+        let _ = click(&ctx, pos2(column + 40.0, row.center().y), &mut settings);
+        let open = settled_settings(&ctx, input(1100.0, 1600.0), &mut settings);
+        let texts = painted_text(&open.output);
+        for want in ["Outputs", "Applications", "Microphones", "Desk speakers",
+                     "Firefox", "Desk mic", "Mix several apps…",
+                     "Re-scan devices and apps"] {
+            assert!(texts.iter().any(|t| t.text.to_lowercase().ends_with(&want.to_lowercase())),
+                    "the open list shows `{want}`");
+        }
+        assert!(!texts.iter().any(|t| t.text.contains("APP · ")),
+                "its rows drop their prefixes, as the chip's do");
+        let firefox = texts.iter().find(|t| t.text == "Firefox").expect("Firefox's row").rect;
+        let picked = click(&ctx, firefox.center(), &mut settings);
+        assert!(picked.actions.iter().any(|a| matches!(a,
+                    UiAction::TargetPicked(id) if id == "app:firefox")),
+                "a pick in the row's list is the chip's TargetPicked");
+    }
+
     /// Item 30, design 3.10: four sections in the order they are used,
     /// LOOK, SIGNAL, WINDOW, ENGINE, each with its rows in the design's
     /// order and nothing else; the `Pin button` row is gone.
@@ -2098,11 +2183,12 @@ pub(crate) mod tests {
         let mut ids = HashSet::new();
         let mut prompt = None;
         let kits: [PathBuf; 0] = [];
+        let source = super::tests::test_source();
         let palette = crate::theme::palette("blossom-dark");
         let mut view = SettingsView {
             settings: &mut settings, palette, actions: Vec::new(),
             text_ids: &mut ids, epilepsy_prompt: &mut prompt, can_undo: false,
-            can_redo: false, kits: &kits, effective_gain: EFFECTIVE,
+            can_redo: false, kits: &kits, source: &source, effective_gain: EFFECTIVE,
             float_available: true, out: DrawerOut::default(),
         };
         let mut scope = Rect::NOTHING;
