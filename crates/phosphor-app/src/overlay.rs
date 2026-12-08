@@ -168,6 +168,13 @@ impl Overlay {
                         and two surfaces on one queue would stall each other."
                 .into());
         }
+        let backend = adapter.get_info().backend;
+        if backend != wgpu::Backend::Vulkan {
+            // the all-backends instance carries GL, whose EGL display
+            // would be rebound to this float's connection and outlive it
+            return Err(format!(
+                "Float needs the Vulkan renderer, and this session is on {backend}."));
+        }
         let connection = Connection::connect_to_env()
             .map_err(|_| "Float needs a Wayland session.".to_string())?;
         let (globals, mut queue) = registry_queue_init::<Wire>(&connection)

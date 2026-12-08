@@ -437,6 +437,8 @@ pub struct Shell {
     pub(crate) float: Option<crate::overlay::Overlay>,
     /// wakes this loop from the float's dispatch thread
     float_wake: Option<winit::event_loop::EventLoopProxy<()>>,
+    /// When the float last ticked: the floor under every early deadline.
+    float_last_tick: Option<Instant>,
     pub(crate) scope_rect: egui::Rect,
     pub(crate) actions: Vec<UiAction>,
     pub(crate) target_cache: Vec<phosphor_audio::CaptureTarget>,
@@ -688,6 +690,7 @@ impl Shell {
             caps: crate::caps::Caps::NONE,
             float: None,
             float_wake: None,
+            float_last_tick: None,
             scope_rect: egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
             actions: Vec::new(),
@@ -843,15 +846,35 @@ impl Shell {
             });
         }
 
-        let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone())
-            .expect("surface");
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })).expect("adapter");
+        // Vulkan alone first. A GL backend in the same instance rebinds
+        // its EGL display to the wl_display of every surface made, and
+        // tears the previous binding down at the next one: after a float
+        // closed its own connection, the next create_surface locked a
+        // freed display and hung the app (stage, 12-07). Every backend
+        // only when Vulkan has no adapter for this window.
+        let pick = |instance: &wgpu::Instance| {
+            let surface = instance.create_surface(window.clone()).ok()?;
+            let adapter = pollster::block_on(instance.request_adapter(
+                &wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: Some(&surface),
+                    ..Default::default()
+                })).ok()?;
+            Some((surface, adapter))
+        };
+        let vulkan = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..Default::default()
+        });
+        let (instance, surface, adapter) = match pick(&vulkan) {
+            Some((surface, adapter)) => (vulkan, surface, adapter),
+            None => {
+                drop(vulkan);
+                let any = wgpu::Instance::default();
+                let (surface, adapter) = pick(&any).expect("adapter");
+                (any, surface, adapter)
+            }
+        };
         // GPU timestamps for the nerd HUD, when the adapter has them
         // (RADV does) — a missing feature just means gpu_ms reads None.
         let timestamp_features = adapter.features()
@@ -2820,11 +2843,10 @@ impl Shell {
     /// fullscreen game gets no frame callbacks, and winit holds
     /// RedrawRequested until one comes: the float cannot wait on that.
     fn float_tick(&mut self) {
+        self.float_last_tick = Some(Instant::now());
         let keep_going = self.redraw();
         if keep_going && self.render_loop_active {
-            let cap = self.cap_hz();
-            let period = Duration::from_secs_f64(
-                1.0 / if cap > 0.0 { cap } else { 60.0 });
+            let period = Duration::from_secs_f64(1.0 / self.float_hz());
             let now = Instant::now();
             let due = match self.next_frame_anchor {
                 Some(anchor) if anchor + period > now => anchor + period,
@@ -2833,6 +2855,28 @@ impl Shell {
             self.next_frame_anchor = Some(due);
             self.next_frame_due = Some(due);
         }
+    }
+
+    /// The float's cadence: the user's cap, else the monitor's refresh,
+    /// else 60. Never uncapped: every float frame is taken from a game.
+    fn float_hz(&self) -> f64 {
+        let cap = self.cap_hz();
+        if cap > 0.0 {
+            cap
+        } else if self.monitor_hz > 0.0 {
+            self.monitor_hz
+        } else {
+            60.0
+        }
+    }
+
+    /// The earliest the float may tick again. The deadline path has no
+    /// compositor frame callback under it, so an "as soon as possible"
+    /// repaint (egui's hover and toast fades ask for one every frame)
+    /// would otherwise run unpaced: 1,200 fps on the stage, 12-07.
+    fn float_floor(&self) -> Option<Instant> {
+        let last = self.float_last_tick?;
+        Some(last + Duration::from_secs_f64(0.9 / self.float_hz()))
     }
 
     pub(crate) fn wake_render_loop(&mut self) {
@@ -4585,6 +4629,10 @@ impl ApplicationHandler<()> for Shell {
         if (self.render_loop_active || self.chrome_dirty)
             && let Some(due) = self.next_frame_due
         {
+            let due = match self.float_floor() {
+                Some(floor) if self.float.is_some() => due.max(floor),
+                _ => due,
+            };
             if Instant::now() >= due {
                 self.next_frame_due = None;
                 if self.float.is_some() {
