@@ -28,6 +28,7 @@ mod exports;
 mod feed;
 mod keyboard;
 mod kit;
+mod menu;
 mod mpris;
 mod mpris_client;
 mod notify;

@@ -93,11 +93,11 @@ pub(crate) enum Pin {
 }
 
 impl Pin {
-    /// The control's label, with its key.
+    /// The control's label.
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Pin::Float => "Float over games  (P)",
-            Pin::Stack | Pin::Refused(_) => "Pin above  (P)",
+            Pin::Float => "Float over games",
+            Pin::Stack | Pin::Refused(_) => "Pin above",
         }
     }
 

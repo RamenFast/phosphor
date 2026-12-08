@@ -192,6 +192,20 @@ impl PlayerState {
         }
     }
 
+    /// The playing file's title and its "artist · album" line, for the
+    /// menu's first row. None with no file playing.
+    pub fn track_names(&self) -> Option<(String, Option<String>)> {
+        let path = self.playing.as_ref()?;
+        let title = if self.overlay_title.is_empty() {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            self.overlay_title.clone()
+        };
+        Some((title, self.overlay_subtitle.clone()))
+    }
+
     pub fn overlay_visible(&self) -> Option<(String, Option<String>, f32)> {
         if self.overlay_phase == OverlayPhase::Off {
             return None;

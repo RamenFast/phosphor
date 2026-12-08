@@ -242,55 +242,6 @@ impl Graphics {
     }
 }
 
-/// The context menu as a real OS-level popup window: it can be
-/// TALLER than the scope (Ben: "the right click should be able to
-/// expand outside the actual player window"). X11 PopupMenu-typed +
-/// override-redirect, transparent canvas — submenus paint into the
-/// spare canvas, the compositor shows the desktop through the rest.
-struct MenuPopup {
-    window: std::sync::Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    egui_ctx: egui::Context,
-    egui_state: egui_winit::State,
-    egui_renderer: egui_wgpu::Renderer,
-    /// Repaint on damage, not on every loop wake: rendering the popup
-    /// unconditionally from about_to_wait presented a SECOND vsync'd
-    /// surface on the one thread every pass — the scope lost a vblank
-    /// wait per frame with the menu open ("right click makes it run
-    /// really slow", BUGLOG #18).
-    dirty: bool,
-    /// egui-requested animation deadline (hover eases); None = idle.
-    next_frame: Option<Instant>,
-    /// The card the user can SEE (egui points). The canvas is 560×840
-    /// so submenus can flare, but most of it is invisible void — a
-    /// press outside the card (and outside any open submenu area)
-    /// dismisses, or "clicking out of the menu takes multiple tries"
-    /// (BUGLOG #18: the void swallowed the click).
-    content_rect: egui::Rect,
-    /// Last cursor position over the popup, egui points.
-    last_cursor: Option<egui::Pos2>,
-    takes_focus: bool,
-    had_focus: bool,
-}
-
-impl MenuPopup {
-    /// Is this point on the visible menu (card or a flared submenu)?
-    fn hit(&self, pos: egui::Pos2) -> bool {
-        if self.content_rect.expand(2.0).contains(pos) {
-            return true;
-        }
-        // submenus live on Order::Foreground areas (BUGLOG #1 law)
-        self.egui_ctx.memory(|memory| {
-            memory.areas().visible_layer_ids().iter().any(|layer| {
-                layer.order == egui::Order::Foreground
-                    && memory.area_rect(layer.id)
-                        .is_some_and(|rect| rect.expand(2.0).contains(pos))
-            })
-        })
-    }
-}
-
 /// Everything that styles a CPU raster frame WITHOUT new signal:
 /// (theme, glass alpha, grid on, grid spacing, beam focus,
 /// persistence, display scale, trace w, trace h). When any of it
@@ -417,7 +368,6 @@ pub(crate) enum UiAction {
     MiniToggle,
     PinToggle,
     FullscreenToggle,
-    AlignMini(f32, f32),
     MiniSizePreset(i64),
     /// Route/release the CAPTURED app through the vacuum (the second,
     /// ephemeral ⌀ — never saved; distinct from the file-vacuum).
@@ -604,11 +554,14 @@ pub struct Shell {
     raster_restyle_pending: Option<u64>,
     raster_generation: u64,
     scope_focus_id: Option<egui::Id>,
-    /// the live context-menu popup window (None = no menu open)
-    menu_popup: Option<MenuPopup>,
-    /// a right-click asked for the menu at this GLOBAL position —
-    /// spawned after the frame (window creation needs the event loop)
-    menu_popup_spawn: Option<winit::dpi::PhysicalPosition<i32>>,
+    /// the open context menu (menu.rs): a card in the full window, a
+    /// sheet over the mini. None = closed. While it is open the mini
+    /// settle never re-squares or snaps: the window moving under an
+    /// open menu was Ben's "right click glitches out a ton".
+    pub(crate) menu: Option<crate::menu::MenuState>,
+    /// what egui decided a mini press was; acted on after the frame,
+    /// where the window is in reach
+    mini_gesture: Option<crate::menu::PressOwner>,
     /// cached _NET_WORKAREA (x, y, w, h) + when it was queried — the
     /// settle path reads this instead of shelling out to xprop every
     /// tick (a moved panel is rare; 30 s staleness is fine)
@@ -620,14 +573,6 @@ pub struct Shell {
     /// the Resized burst we caused ourselves must NOT be read as a
     /// user corner-drag skew (would schedule a spurious re-square)
     mini_entering: Option<Instant>,
-    /// the scope context menu is open this frame — while true the mini
-    /// settle NEVER re-squares/snaps (the window moving under an open
-    /// menu was Ben's "right click glitches out a ton")
-    pub(crate) context_menu_open: bool,
-    /// a click outside the menu asked it to close (honored inside the
-    /// menu closure next frame — reliable even when a WM grab or the
-    /// fullscreen surface swallows the release egui would need)
-    pub(crate) close_menu_request: bool,
     /// external now-playing signature (title|artist of the linked
     /// player) — flashes the corner overlay on change (v3 watcher law)
     last_external_signature: Option<String>,
@@ -645,7 +590,6 @@ pub struct Shell {
     /// which therefore can't restore it — we must). None = egui owns
     /// the cursor. BUGLOG #19.
     forced_cursor: Option<winit::window::CursorIcon>,
-    mini_last_click: Option<Instant>,
     /// the Konami visitor swim (verbatim v3 turtle)
     visitor_started: Option<Instant>,
     pub(crate) exporting: bool,
@@ -666,6 +610,9 @@ pub struct Shell {
 
     // quiet law state
     quiet_frame_count: u32,
+    /// The scope's size at the last frame, in physical pixels: a
+    /// sleeping scope is woken when it changes.
+    last_scope_px: (u32, u32),
     fade_out_frames_remaining: u32,
     render_loop_active: bool,
 
@@ -813,19 +760,16 @@ impl Shell {
             raster_restyle_pending: None,
             raster_generation: 0,
             scope_focus_id: None,
-            menu_popup: None,
-            menu_popup_spawn: None,
+            menu: None,
+            mini_gesture: None,
             workarea_cache: None,
             mini_drag_active: false,
             mini_entering: None,
-            context_menu_open: false,
-            close_menu_request: false,
             last_external_signature: None,
             last_external_transport_bus: None,
             cursor_position: (0.0, 0.0),
             scope_hovered: false,
             forced_cursor: None,
-            mini_last_click: None,
             visitor_started: None,
             exporting: false,
             export_results: None,
@@ -837,6 +781,7 @@ impl Shell {
             control: None,
             control_export_reply: None,
             quiet_frame_count: 0,
+            last_scope_px: (0, 0),
             fade_out_frames_remaining: FADE_OUT_FRAMES,
             render_loop_active: true,
             monitor_hz: 0.0,
@@ -1069,7 +1014,6 @@ impl Shell {
         // menu rows mirror live state (FPS squares, pause label,
         // capture label) — any processed action repaints an open
         // popup (damage pacing, BUGLOG #18)
-        let repaint_popup = !actions.is_empty();
         for action in actions {
             match action {
                 UiAction::CaptureOn => {
@@ -1358,7 +1302,7 @@ impl Shell {
                     geom_log!("drain MiniToggle (is_mini={})", self.is_mini);
                     // a menu left open across the switch would wear the
                     // old mode's geometry — ask it to close first
-                    self.close_menu_request = true;
+                    self.menu = None;
                     // fullscreen → mini is ONE gesture, STAGED: leave
                     // fullscreen now, enter the mini once the WM has
                     // landed the restore (a same-tick shrink lost to
@@ -1399,7 +1343,7 @@ impl Shell {
                 UiAction::FullscreenToggle => {
                     // same courtesy as MiniToggle: no menu survives a
                     // mode switch with stale geometry
-                    self.close_menu_request = true;
+                    self.menu = None;
                     self.is_fullscreen = !self.is_fullscreen;
                     if self.is_fullscreen {
                         // bank the real normal geometry NOW — if M
@@ -1430,9 +1374,6 @@ impl Shell {
                     graphics.window.set_cursor(
                         winit::window::CursorIcon::Default);
                     self.forced_cursor = None;
-                }
-                UiAction::AlignMini(fraction_x, fraction_y) => {
-                    self.align_mini(graphics, fraction_x, fraction_y);
                 }
                 UiAction::MiniSizePreset(size) => {
                     self.settings.mini_size = size.clamp(140, 1000);
@@ -1534,9 +1475,6 @@ impl Shell {
             }
         }
         self.service_seek_debounce();
-        if repaint_popup && let Some(popup) = self.menu_popup.as_mut() {
-            popup.dirty = true;
-        }
     }
 
     /// Drain MPRIS commands and keep the shared state fresh.
@@ -2227,25 +2165,6 @@ impl Shell {
         self.settings.mini_y = Some(y as i64);
     }
 
-    /// v3 _align_mini: fraction of the work area, position persisted.
-    fn align_mini(&mut self, graphics: &Graphics, fraction_x: f32,
-                  fraction_y: f32) {
-        if !self.caps.has_workarea || !self.caps.can_position {
-            return;
-        }
-        let Some((area_x, area_y, area_w, area_h)) = Self::workarea()
-        else { return };
-        let size = graphics.window.outer_size();
-        let x = area_x
-            + (fraction_x * (area_w - size.width as i32) as f32) as i32;
-        let y = area_y
-            + (fraction_y * (area_h - size.height as i32) as f32) as i32;
-        graphics.window.set_outer_position(
-            winit::dpi::PhysicalPosition::new(x, y));
-        self.settings.mini_x = Some(x as i64);
-        self.settings.mini_y = Some(y as i64);
-    }
-
     /// Renderer or quality changed: rebuild the scope sinks in place.
     fn rebuild_scope_renderers(&mut self, graphics: &mut Graphics) {
         self.renderer_choice = if self.settings.renderer == "cairo" {
@@ -2294,227 +2213,62 @@ impl Shell {
         self.apply_render_settings(graphics);
     }
 
-    /// Spawn the context-menu popup at a global screen position: a
-    /// real X11 PopupMenu window — taller than the scope when it
-    /// needs to be. The canvas is transparent and generous so egui
-    /// submenus can flare into it; the menu panel paints top-left.
-    fn open_menu_popup(&mut self, event_loop: &ActiveEventLoop,
-                       at: winit::dpi::PhysicalPosition<i32>) {
-        use winit::platform::x11::{WindowAttributesExtX11, WindowType};
-        let Some(graphics) = &self.graphics else { return };
-        const CANVAS_W: u32 = 560;
-        const CANVAS_H: u32 = 840;
-        // clamp so the canvas lives on the monitor (flip above the
-        // cursor when the bottom would clip)
-        let (mut x, mut y) = (at.x, at.y);
-        if let Some(monitor) = graphics.window.current_monitor() {
-            let origin = monitor.position();
-            let size = monitor.size();
-            x = x.min(origin.x + size.width as i32 - CANVAS_W as i32)
-                .max(origin.x);
-            y = y.min(origin.y + size.height as i32 - CANVAS_H as i32)
-                .max(origin.y);
-        }
-        let attributes = Window::default_attributes()
-            .with_title("phosphor-menu")
-            .with_name("phosphor", "phosphor")
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_transparent(true)
-            .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
-            .with_inner_size(
-                winit::dpi::PhysicalSize::new(CANVAS_W, CANVAS_H))
-            .with_position(winit::dpi::PhysicalPosition::new(x, y))
-            .with_x11_window_type(vec![WindowType::PopupMenu])
-            .with_override_redirect(true);
-        let Ok(window) = event_loop.create_window(attributes) else {
-            return;
-        };
-        let window = std::sync::Arc::new(window);
-        use winit::platform::wayland::WindowExtWayland;
-        let takes_focus = window.xdg_toplevel().is_some();
-        let Ok(surface) =
-            graphics.instance.create_surface(window.clone())
-        else { return };
-        let capabilities = surface.get_capabilities(&graphics.adapter);
-        let alpha_mode = [wgpu::CompositeAlphaMode::PreMultiplied,
-                          wgpu::CompositeAlphaMode::PostMultiplied,
-                          wgpu::CompositeAlphaMode::Inherit]
-            .into_iter()
-            .find(|mode| capabilities.alpha_modes.contains(mode))
-            .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
-        // BUGLOG #25: secondary surfaces need the same feature check as the main one.
-        let format = select_surface_format(&capabilities.formats, graphics.device.features());
-        // Same ladder as the main surface: a Fifo popup present BLOCKS
-        // this (shared) thread until the popup's vblank — serialized
-        // behind the scope's own present, it halved the live frame
-        // rate while the menu was open (BUGLOG #18).
-        let present_mode = if capabilities.present_modes
-            .contains(&wgpu::PresentMode::Mailbox) {
-            wgpu::PresentMode::Mailbox
-        } else if capabilities.present_modes
-            .contains(&wgpu::PresentMode::Immediate) {
-            wgpu::PresentMode::Immediate
-        } else {
-            wgpu::PresentMode::Fifo
-        };
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: CANVAS_W,
-            height: CANVAS_H,
-            present_mode,
-            alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&graphics.device, &config);
-        let egui_ctx = egui::Context::default();
-        egui_ctx.set_fonts(phosphor_fonts());
-        let egui_state = egui_winit::State::new(
-            egui_ctx.clone(), egui::ViewportId::ROOT, &window,
-            None, None, None);
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &graphics.device, config.format,
-            egui_wgpu::RendererOptions::default());
-        self.menu_popup = Some(MenuPopup {
-            window, surface, config, egui_ctx, egui_state,
-            egui_renderer,
-            dirty: true, // first paint on the next tick
-            next_frame: None,
-            content_rect: egui::Rect::NOTHING,
-            last_cursor: None,
-            takes_focus,
-            had_focus: false,
-        });
-        self.context_menu_open = true;
-        self.close_menu_request = false;
+    /// The mini's sheet is in front: the picture's own words (track
+    /// line, stats) step back so no text sits under the sheet's text.
+    fn mini_sheet_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(
+            |menu| menu.kind == crate::menu::MenuKind::Mini)
     }
 
-    fn close_menu_popup(&mut self) {
-        self.menu_popup = None;
-        self.context_menu_open = false;
-        self.close_menu_request = false;
-        self.chrome_dirty = true;
-        if let Some(graphics) = &self.graphics {
-            graphics.window.request_redraw();
-        }
-    }
-
-    /// One egui pass + present for the popup window. The panel is a
-    /// fixed-width menu card at the canvas's top-left; the rest of
-    /// the canvas stays transparent (submenu overflow space).
-    fn render_menu_popup(&mut self) {
-        let Some(mut popup) = self.menu_popup.take() else { return };
-        let raw_input = popup.egui_state.take_egui_input(&popup.window);
-        let palette = self.active_palette;
-        palette.apply(&popup.egui_ctx, 255);
-        let panel_fill = popup.egui_ctx.style().visuals.panel_fill;
-        let egui_ctx = popup.egui_ctx.clone();
-        let actions_before = self.actions.len();
-        let mut card_rect = egui::Rect::NOTHING;
-        let full_output = egui_ctx.run(raw_input, |ctx| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
-                    let card = egui::Frame::NONE
-                        .fill(panel_fill)
-                        .stroke(egui::Stroke::new(
-                            1.0, palette.line_strong))
-                        .inner_margin(egui::Margin::same(6));
-                    let inner = card.show(ui, |ui| {
-                        ui.set_width(230.0);
-                        // the popup IS the escape from window-height
-                        // jail: never compact here
-                        self.context_menu_items(ui, false);
-                    });
-                    card_rect = inner.response.rect;
-                });
-        });
-        popup.content_rect = card_rect;
-        popup.egui_state.handle_platform_output(
-            &popup.window, full_output.platform_output);
-        // a menu click acts on the MAIN window (HUD state, theme,
-        // mode…) but the popup is its own OS window — nothing woke
-        // the main pass, so the change sat invisible until the next
-        // natural repaint ("takes a bit of time to update", the FPS
-        // squares). Any action this frame pushed wakes the main
-        // window NOW, mirroring the key-press path exactly.
-        if self.actions.len() > actions_before
-            && let Some(graphics) = &self.graphics
-        {
+    pub(crate) fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
             self.chrome_dirty = true;
-            graphics.window.request_redraw();
-        }
-        let clipped = egui_ctx.tessellate(
-            full_output.shapes, full_output.pixels_per_point);
-        let frame = match popup.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(_) => {
-                // transient (resize/outdated): try again next tick
-                self.menu_popup = Some(popup);
-                return;
+            if let Some(graphics) = &self.graphics {
+                graphics.window.request_redraw();
             }
-        };
-        let view = frame.texture.create_view(&Default::default());
-        let Some(graphics) = &self.graphics else { return };
-        let mut encoder = graphics.device
-            .create_command_encoder(&Default::default());
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [popup.config.width, popup.config.height],
-            pixels_per_point: full_output.pixels_per_point,
-        };
-        for (id, delta) in &full_output.textures_delta.set {
-            popup.egui_renderer.update_texture(
-                &graphics.device, &graphics.queue, *id, delta);
         }
-        popup.egui_renderer.update_buffers(
-            &graphics.device, &graphics.queue, &mut encoder,
-            &clipped, &screen);
-        {
-            let pass = encoder.begin_render_pass(
-                &wgpu::RenderPassDescriptor {
-                    label: Some("menu popup"),
-                    color_attachments: &[Some(
-                        wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(
-                                    wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                    ..Default::default()
-                });
-            let mut pass = pass.forget_lifetime();
-            popup.egui_renderer.render(&mut pass, &clipped, &screen);
-        }
-        for id in &full_output.textures_delta.free {
-            popup.egui_renderer.free_texture(id);
-        }
-        graphics.queue.submit([encoder.finish()]);
-        popup.window.pre_present_notify();
-        frame.present();
-        // Damage-driven pacing (BUGLOG #18): egui tells us when it
-        // next wants a frame (hover eases). Floor at ~60 fps — a menu
-        // never needs the scope's rate — and go fully idle when egui
-        // is settled; input events re-dirty on arrival.
-        popup.dirty = false;
-        let repaint_delay = full_output.viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map(|v| v.repaint_delay)
-            .unwrap_or(Duration::MAX);
-        popup.next_frame = if repaint_delay == Duration::MAX {
-            None
-        } else {
-            Some(Instant::now()
-                 + repaint_delay.max(Duration::from_millis(16)))
-        };
-        self.menu_popup = Some(popup);
-        if self.close_menu_request {
-            self.close_menu_popup();
+    }
+
+    /// Do what egui decided a mini press was. A move or a resize hands
+    /// the pointer to the compositor, which keeps the button: egui is
+    /// told it came up, or it would hold a drag that never ends.
+    fn act_on_mini_gesture(&mut self, owner: crate::menu::PressOwner) {
+        use crate::menu::PressOwner;
+        geom_log!("mini gesture: {owner:?}");
+        match owner {
+            PressOwner::Egui => {}
+            PressOwner::Restore => {
+                self.actions.push(UiAction::MiniToggle);
+                self.chrome_dirty = true;
+                if let Some(graphics) = &self.graphics {
+                    graphics.window.request_redraw();
+                }
+            }
+            PressOwner::WmMove | PressOwner::WmResize(_) => {
+                // a user grab owns the geometry from here: the
+                // convergence goal must never fight a live drag
+                self.geometry_goal = None;
+                let Some(graphics) = self.graphics.as_mut() else { return };
+                if let PressOwner::WmResize(direction) = owner {
+                    // the re-square follows the side that was dragged
+                    self.mini_resize_axis = Some(direction);
+                    let _ = graphics.window.drag_resize_window(direction);
+                } else {
+                    self.mini_resize_axis = None;
+                    let _ = graphics.window.drag_window();
+                }
+                // defer the square-enforcing re-square until it ends
+                self.mini_drag_active = true;
+                let scale = graphics.egui_ctx.pixels_per_point();
+                let (x, y) = self.cursor_position;
+                graphics.egui_state.egui_input_mut().events.push(
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(x as f32 / scale, y as f32 / scale),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+            }
         }
     }
 
@@ -3681,6 +3435,14 @@ impl Shell {
         );
         let scope_width = scope_physical.width().max(1.0) as u32;
         let scope_height = scope_physical.height().max(1.0) as u32;
+        if self.last_scope_px != (scope_width, scope_height) {
+            // a sleeping scope keeps its last picture at its last
+            // size (the beam is resized only while it advances): a
+            // new size wakes it long enough to draw at that size
+            self.last_scope_px = (scope_width, scope_height);
+            self.quiet_frame_count = 0;
+            graphics.window.request_redraw();
+        }
 
         // CPU path traces at its reduced resolution (v3 law); GPU at full.
         let (trace_w, trace_h) = if graphics.scope_cpu.is_some() {
@@ -3820,8 +3582,6 @@ impl Shell {
         let hide_chrome = self.is_mini || self.is_fullscreen;
         // client-area origin in GLOBAL coords — the menu popup spawns
         // at cursor + this (captured by the closure below)
-        let window_origin = graphics.window.inner_position()
-            .map(|p| (p.x, p.y)).unwrap_or((0, 0));
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
@@ -3881,17 +3641,42 @@ impl Shell {
                     egui::Sense::click_and_drag());
                 self.scope_focus_id = Some(scope_response.id);
                 self.scope_hovered = scope_response.hovered();
-                // right-click summons the NATIVE menu popup — a real
-                // OS window that expands past the scope's edges in
-                // every view (Ben: "the right click should be able to
-                // be bigger than the actual player window"). Spawned
-                // after this frame; needs the event loop.
-                if scope_response.secondary_clicked() {
-                    let (cx, cy) = self.cursor_position;
-                    self.menu_popup_spawn =
-                        Some(winit::dpi::PhysicalPosition::new(
-                            window_origin.0 + cx as i32,
-                            window_origin.1 + cy as i32));
+                // right-click opens the menu inside the window: a card
+                // here, a sheet over the mini (menu.rs). A second
+                // right-click closes it there.
+                if scope_response.secondary_clicked() && self.menu.is_none() {
+                    let at = scope_response.interact_pointer_pos()
+                        .unwrap_or(scope_rect_out.center());
+                    self.menu = Some(
+                        crate::menu::MenuState::open(self.is_mini, at));
+                }
+                // the mini's picture is its handle: egui decides what
+                // a press was, the window acts on it after the frame
+                if self.is_mini {
+                    use crate::menu::Gesture;
+                    let gesture = if scope_response.double_clicked() {
+                        Some(Gesture::DoubleClick)
+                    } else if scope_response
+                        .drag_started_by(egui::PointerButton::Primary)
+                    {
+                        Some(Gesture::DragStart)
+                    } else {
+                        None
+                    };
+                    if let Some(gesture) = gesture {
+                        // the zone is where the press began, not where
+                        // the pointer has got to
+                        let scale = ui.ctx().pixels_per_point() as f64;
+                        let screen = ui.ctx().content_rect();
+                        let zone = ui.input(|i| i.pointer.press_origin())
+                            .and_then(|origin| mini_resize_zone(
+                                origin.x as f64 * scale,
+                                origin.y as f64 * scale,
+                                screen.width() as f64 * scale,
+                                screen.height() as f64 * scale));
+                        self.mini_gesture = Some(crate::menu::route_mini(
+                            self.menu.is_some(), true, gesture, zone));
+                    }
                 }
                 // double-click-in-mini restore is owned by the winit
                 // press handler ALONE (it must run before the WM move
@@ -3928,7 +3713,10 @@ impl Shell {
                 // now-playing overlay: top-left, 12 px margins (v3 §9)
                 // — with the album art left of the title (the last
                 // missing polish), fading on the same curve
-                if self.is_mini
+                if self.mini_sheet_open() {
+                    // the sheet is in front and its header names the
+                    // track: no second line under it
+                } else if self.is_mini
                     && let Some((title, subtitle, opacity)) =
                         self.player.overlay_visible()
                 {
@@ -4060,8 +3848,9 @@ impl Shell {
                 }
                 // stats: on the picture's scrim at the top of the scope,
                 // every mode (F cycles fps → all → off)
-                if let Some(mode) = crate::on_picture::stats_mode(
-                    self.settings.show_fps, self.settings.show_fps_detail)
+                if !self.mini_sheet_open()
+                    && let Some(mode) = crate::on_picture::stats_mode(
+                        self.settings.show_fps, self.settings.show_fps_detail)
                 {
                     let stats = crate::on_picture::Stats {
                         fps: self.last_fps,
@@ -4111,6 +3900,7 @@ impl Shell {
                     }
                 }
             });
+            self.menu_ui(ctx);
         });
         self.scope_rect = scope_rect_out;
 
@@ -4274,65 +4064,7 @@ impl ApplicationHandler<()> for Shell {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop,
                     id: WindowId, event: WindowEvent) {
-        // menu-popup events belong to the popup's own egui world
-        if let Some(popup) = self.menu_popup.as_mut()
-            && popup.window.id() == id
-        {
-            let response = popup.egui_state
-                .on_window_event(&popup.window, &event);
-            // damage-driven repaint (BUGLOG #18): input over the menu
-            // marks it dirty; about_to_wait paints it on the next tick.
-            // RedrawRequested answers repaint=true by definition — the
-            // same busy-loop trap as the main window.
-            if response.repaint
-                && !matches!(event, WindowEvent::RedrawRequested)
-            {
-                popup.dirty = true;
-            }
-            match event {
-                WindowEvent::RedrawRequested => {
-                    // unreliable for override-redirect popups (#10 law)
-                    // — but when one DOES arrive, honor it as damage
-                    popup.dirty = true;
-                }
-                WindowEvent::CursorMoved { position, .. } => {
-                    let scale = popup.egui_ctx.pixels_per_point();
-                    popup.last_cursor = Some(egui::pos2(
-                        position.x as f32 / scale,
-                        position.y as f32 / scale));
-                }
-                WindowEvent::MouseInput {
-                    state: winit::event::ElementState::Pressed, ..
-                } => {
-                    // the canvas is mostly invisible void (submenu
-                    // space) — a press that hits neither the card nor
-                    // a flared submenu is a dismissal, not a swallowed
-                    // click (BUGLOG #18)
-                    let on_menu = popup.last_cursor
-                        .is_some_and(|pos| popup.hit(pos));
-                    if !on_menu {
-                        self.close_menu_popup();
-                    }
-                }
-                WindowEvent::Focused(true) => popup.had_focus = true,
-                WindowEvent::Focused(false) if popup.takes_focus && popup.had_focus => {
-                    self.close_menu_popup();
-                }
-                WindowEvent::KeyboardInput { event, .. }
-                    if event.state == winit::event::ElementState::Pressed
-                        && event.logical_key == winit::keyboard::Key::Named(
-                            winit::keyboard::NamedKey::Escape) => {
-                    self.close_menu_popup();
-                }
-                // X11 override-redirect popups never hold focus (BUGLOG #10).
-                WindowEvent::CloseRequested => {
-                    self.close_menu_popup();
-                }
-                _ => {}
-            }
-            return;
-        }
-        // A destroyed popup can still have queued events. They are not main-window events.
+        // An overlay or a destroyed window can still have queued events. They are not main-window events.
         if self.graphics.as_ref().is_none_or(|g| g.window.id() != id) { return; }
         if let Some(graphics) = self.graphics.as_mut() {
             let response = graphics.egui_state
@@ -4346,24 +4078,13 @@ impl ApplicationHandler<()> for Shell {
                 graphics.window.request_redraw();
             }
         }
-        // any press or focus loss on the MAIN window closes the menu
-        // popup (a right-press closes it here, then respawns fresh at
-        // the new cursor on the click that follows). Mini presses are
-        // handled in their own arm — the dismiss press must also NOT
-        // start a WM drag there.
-        if self.menu_popup.is_some()
-            && ((matches!(event, WindowEvent::Focused(false))
-                    && self.menu_popup.as_ref().is_some_and(|popup| !popup.takes_focus))
-                || (!self.is_mini
-                    && matches!(
-                        event,
-                        WindowEvent::MouseInput {
-                            state:
-                                winit::event::ElementState::Pressed,
-                            ..
-                        })))
+        // the card closes when the window loses focus; the mini's sheet
+        // closes on pointer-leave instead (menu.rs)
+        if matches!(event, WindowEvent::Focused(false))
+            && self.menu.as_ref().is_some_and(
+                |menu| menu.kind == crate::menu::MenuKind::Full)
         {
-            self.close_menu_popup();
+            self.close_menu();
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -4490,73 +4211,13 @@ impl ApplicationHandler<()> for Shell {
                 state: winit::event::ElementState::Pressed,
                 button: winit::event::MouseButton::Left, ..
             } if self.is_mini => {
-                // With the menu popup open, a mini press dismisses it
-                // and must NOT become a WM drag (the grab used to
-                // swallow the release — BUGLOG #1 era). Item presses
-                // land on the POPUP WINDOW now, never here, so this
-                // close is unconditional.
-                if self.menu_popup.is_some() {
-                    self.close_menu_popup();
-                    self.wake_render_loop();
-                    return;
-                }
-                // claim keyboard focus on EVERY mini press (BUGLOG #5:
-                // the press becomes a move-grab below, so a click never
-                // focuses the undecorated window by itself)
+                // claim keyboard focus on every mini press (BUGLOG #5).
+                // Nothing else happens here: egui sees the press first,
+                // and a move, a resize or a restore starts from its
+                // verdict after the frame (menu::route_mini), so this
+                // arm can no longer eat a release egui needed.
                 if let Some(graphics) = &self.graphics {
                     graphics.window.focus_window();
-                }
-                // A press over egui furniture (postcard dialog, the
-                // playlist slide-over, kit cards) belongs to egui —
-                // starting a WM move-grab there made the whole window
-                // chase the mouse and ate the click the ✕ needed
-                // (BUGLOG #19; the occlusion-aware scope_hovered is
-                // the wheel's gate, same law). The grab also swallows
-                // the release egui needs — the #1-era pattern.
-                if !self.scope_hovered {
-                    return;
-                }
-                // Mini owns left-press: corner 26 px = WM resize, a
-                // quick second click = restore, anywhere else = WM
-                // move (v3: drag moves the mini; drag never orbits).
-                // a user grab OWNS the geometry from here — the
-                // convergence goal must never fight a live drag
-                self.geometry_goal = None;
-                if let Some(graphics) = &self.graphics {
-                    let now = Instant::now();
-                    let double = self.mini_last_click
-                        .is_some_and(|t| now.duration_since(t)
-                                     < Duration::from_millis(400));
-                    self.mini_last_click = Some(now);
-                    geom_log!("mini press: double={double}");
-                    if double {
-                        self.actions.push(UiAction::MiniToggle);
-                        graphics.window.request_redraw();
-                    } else {
-                        let size = graphics.window.inner_size();
-                        let (x, y) = self.cursor_position;
-                        // full 8-zone hit-test: corners/edges → WM
-                        // resize, interior → WM move (drag never orbits)
-                        match mini_resize_zone(x, y, size.width as f64,
-                                               size.height as f64) {
-                            Some(dir) => {
-                                // remember the grabbed axis: the
-                                // re-square follows the side the
-                                // user actually dragged
-                                self.mini_resize_axis = Some(dir);
-                                let _ = graphics.window
-                                    .drag_resize_window(dir);
-                            }
-                            None => {
-                                self.mini_resize_axis = None;
-                                let _ = graphics.window.drag_window();
-                            }
-                        }
-                        // a WM drag is now live: defer square-enforcing
-                        // re-squares until it ends (kills the mid-drag
-                        // resize→resquare→Resized feedback loop)
-                        self.mini_drag_active = true;
-                    }
                 }
             }
             WindowEvent::MouseInput {
@@ -4604,18 +4265,17 @@ impl ApplicationHandler<()> for Shell {
                     event.logical_key
                         == winit::keyboard::Key::Named(
                             winit::keyboard::NamedKey::Escape)
-                    && (self.context_menu_open
+                    && (self.menu.is_some()
                         || self.graphics.as_ref().is_some_and(
                             |g| egui::Popup::is_any_open(
                                 &g.egui_ctx)));
                 if escape_owned_by_popup
                     && event.state
                         == winit::event::ElementState::Pressed
-                    && self.menu_popup.is_some()
+                    && self.menu.is_some()
                 {
-                    // the native popup can't hear egui's close — do
-                    // it here (combos still self-close via egui)
-                    self.close_menu_popup();
+                    // Esc steps back out of a page first, then closes
+                    self.menu_escape();
                 }
                 // X11 SYNTHESIZES key events around focus changes (the
                 // WM re-decorating on a mode switch is a focus dance)
@@ -4772,12 +4432,9 @@ impl ApplicationHandler<()> for Shell {
                         graphics.window.request_redraw();
                     }
                 }
-                // a right-click asked for the menu: spawn the native
-                // popup now that the frame is presented (window
-                // creation needs the live event loop)
-                if let Some(at) = self.menu_popup_spawn.take() {
-                    self.close_menu_popup();
-                    self.open_menu_popup(event_loop, at);
+                // what egui decided a mini press was (menu::route_mini)
+                if let Some(owner) = self.mini_gesture.take() {
+                    self.act_on_mini_gesture(owner);
                 }
                 if self.quit_requested {
                     self.settings.save(&default_path()).ok();
@@ -4854,18 +4511,12 @@ impl ApplicationHandler<()> for Shell {
                 self.graphics = Some(graphics);
             }
         }
-        // the menu popup renders on the idle tick — winit's
-        // per-window RedrawRequested proved unreliable for
-        // override-redirect popups, so the popup doesn't depend on it.
-        // Damage-paced (BUGLOG #18): only when input dirtied it or an
-        // egui animation deadline arrived — never per loop wake.
-        let popup_due = self.menu_popup.as_ref().is_some_and(|popup| {
-            popup.dirty
-                || popup.next_frame
-                    .is_some_and(|due| Instant::now() >= due)
-        });
-        if popup_due {
-            self.render_menu_popup();
+        // the mini's sheet closes by itself once the pointer has been
+        // outside the square for 400 ms
+        if self.menu.as_ref().and_then(|menu| menu.leave_due())
+            .is_some_and(|due| Instant::now() >= due)
+        {
+            self.close_menu();
         }
         // mini magnetism settle (fires even while the loop idles)
         if let Some(due) = self.mini_settle
@@ -4876,7 +4527,7 @@ impl ApplicationHandler<()> for Shell {
                 // act on a non-mini window (BUGLOG #11)
                 self.mini_settle = None;
                 self.mini_resquare = None;
-            } else if self.context_menu_open {
+            } else if self.menu.is_some() {
                 // never re-square/snap under an OPEN menu — the window
                 // sliding out from beneath it was the mini right-click
                 // glitch. Defer until the menu closes.
@@ -4924,17 +4575,8 @@ impl ApplicationHandler<()> for Shell {
         if let Some(due) = self.mini_pending {
             wake_at = Some(wake_at.map_or(due, |w| w.min(due)));
         }
-        if let Some(popup) = &self.menu_popup {
-            // dirty → paint now-ish; animating → egui's deadline;
-            // settled → no wake at all (events re-dirty it)
-            let due = if popup.dirty {
-                Some(Instant::now())
-            } else {
-                popup.next_frame
-            };
-            if let Some(due) = due {
-                wake_at = Some(wake_at.map_or(due, |w| w.min(due)));
-            }
+        if let Some(due) = self.menu.as_ref().and_then(|menu| menu.leave_due()) {
+            wake_at = Some(wake_at.map_or(due, |w| w.min(due)));
         }
         if (self.render_loop_active || self.chrome_dirty)
             && let Some(due) = self.next_frame_due
