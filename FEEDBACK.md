@@ -43,7 +43,7 @@ Rules:
 - 2026-09-05 [claim] Another Jcode session is working on the mobile application. Preserve that session's work.
 - 2026-09-05 [ask] Autonomously improve the desktop application.
 - 2026-09-05 [ask] Test the desktop application and find and fix edge-case bugs.
-- 2x 2026-09-05 [ui] Refine the desktop application's design. Ben repeated that the UI needs design touch-ups.
+- 3x 2026-12-07 [ui] Refine the desktop application's design. Ben repeated that the UI needs design touch-ups (12-07: "looking like it's a bit out of date, really basically everything could use a design/technical pass").
 - 2026-09-05 [ask] Improve desktop application performance.
 - 2026-09-05 [ask] Integrate Phosphor into Ben's desktop environment.
 - 2026-09-05 [ask] Use deeper control and inspection of the desktop UI during this improvement work.
@@ -59,3 +59,10 @@ Rules:
 - 2026-09-06 [ask] Support centered Xy45 grid rotation in the shared CPU/GPU renderers for the mobile consumer, preserving zero-angle desktop output and uniform layout. Keep brightness coefficients unchanged until the required physical visibility experiment. Source and offscreen checks are recorded in [the grid receipt](docs/dev/GRID-ANGLE-2026-09-06.md), not as physical display acceptance.
 - 2026-09-06 [correction] The existing grid remains too faint in physical use. Raise only shared minor and axis coefficients, preserve CPU/GPU parity and beam output, and require measured low-brightness display evidence before claiming visibility acceptance.
 - 2026-09-08 [ask] Support the approved mobile R13 HOLD/BLACK and inspection workflow through additive shared GPU retention APIs. Preserve the actual submitted beam image across resize and app/HUD/PiP transfer, keep alpha/format provenance truthful, bound resources, and preserve desktop behavior and version. Mobile source, private host gates, and separate device acceptance own the proof. Do not record or export images/audio.
+- 2026-12-07 [ask] Give the desktop app a full design and technical pass in the background, with full liberties ("take full liberties in making it how you want").
+- 2026-12-07 [bugfix] The pin button does not work: the miniplayer does not stay above other windows.
+- 2026-12-07 [feature] The miniplayer should be usable over Arc Raiders (a fullscreen game).
+- 2026-12-07 [bugfix] Right-click is especially wonky in the miniplayer.
+- 2026-12-07 [ask] Note the current release as a "stable" checkpoint before the pass.
+- 2026-12-07 [ask] Do the pass on Mythos high, with Opus 5.5 help where possible.
+- 2026-12-07 [ask] After seeing the float on the stage ("it's beautiful"): "165fps would be ideal". The float should pace at his monitor's 165 Hz.

@@ -1,0 +1,11 @@
+
+ButtonPress event, serial 25, synthetic NO, window 0x400001,
+    root 0x40d, subw 0x0, time 498149114, (2360,200), root:(2360,200),
+    state 0x0, button 1, same_screen YES
+
+--
+
+KeyPress event, serial 25, synthetic NO, window 0x400001,
+    root 0x40d, subw 0x0, time 498149474, (2360,200), root:(2360,200),
+    state 0x0, keycode 38 (keysym 0x61, a), same_screen YES,
+    XLookupString gives 1 bytes: (61) "a"

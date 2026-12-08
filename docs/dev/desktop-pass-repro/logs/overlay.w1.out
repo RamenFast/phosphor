@@ -1,0 +1,41 @@
+host: winit on wayland = true
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+host: window + device up; overlay thread spawned with the shared device
+overlay[thread]: layer surface on OVERLAY, anchor top|right, 320x320, input region empty, keyboard none
+host: focused true
+overlay[thread]: adapter "AMD Radeon AI PRO R9700 (RADV GFX1201)" backend Vulkan; is_surface_supported = true
+overlay[thread]: alpha_modes [Opaque, PreMultiplied]
+overlay[thread]: present_modes [Mailbox, Fifo, Immediate]
+overlay[thread]: formats [Bgra8UnormSrgb, Rgba8UnormSrgb, Rgba16Unorm, Rgb10a2Unorm, Bgra8Unorm, Rgba8Unorm]
+overlay[thread]: chose alpha PreMultiplied, format Bgra8Unorm, present Mailbox
+overlay: configure serial 232 size 320x320
+overlay: configure serial 237 size 320x320
+host: t=1.0 fps=60.5
+overlay: t=1.0 fps=32.9
+host: t=2.0 fps=60.8
+overlay: t=2.0 fps=31.9
+host: t=3.0 fps=61.1
+overlay: t=3.0 fps=30.6
+host: t=4.0 fps=61.1
+overlay: t=4.0 fps=30.5
+host: t=5.0 fps=61.0
+overlay: t=5.1 fps=30.0
+host: t=6.1 fps=61.0
+overlay: t=6.1 fps=31.5
+host: t=7.1 fps=61.1
+overlay: t=7.1 fps=31.5
+host: t=8.1 fps=61.0
+overlay: t=8.1 fps=30.0
+host: t=9.1 fps=61.2
+overlay: t=9.1 fps=31.1
+host: t=10.1 fps=61.1
+overlay: t=10.1 fps=30.5
+host: t=11.1 fps=61.0
+overlay: t=11.2 fps=30.5
+host: t=12.1 fps=61.0
+overlay: t=12.2 fps=32.0
+host: t=12.7 fps=0.7
+overlay: t=62.3 fps=0.3
+overlay[thread]: exit after 62.3 s
+host: overlay thread joined: ok
+host: exit

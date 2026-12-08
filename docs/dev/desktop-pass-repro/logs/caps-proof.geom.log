@@ -1,0 +1,63 @@
+dbus[1576352]: Unable to set up transient service directory: XDG_RUNTIME_DIR "/run/user/1000/pp" can be written by others (mode 040775)
+dbus-daemon[1576352]: [session uid=1000 pid=1576352] Activating service name='org.freedesktop.systemd1' requested by ':1.0' (uid=1000 pid=1576355 comm="systemctl --user list-units --type=scope --state=r" label="unconfined")
+dbus-daemon[1576352]: [session uid=1000 pid=1576352] Activated service 'org.freedesktop.systemd1' failed: Process org.freedesktop.systemd1 exited with status 1
+dbus-daemon[1576352]: [session uid=1000 pid=1576352] Activating service name='org.freedesktop.systemd1' requested by ':1.1' (uid=1000 pid=1576367 comm="systemctl --user show -p Version" label="unconfined")
+dbus-daemon[1576352]: [session uid=1000 pid=1576352] Activated service 'org.freedesktop.systemd1' failed: Process org.freedesktop.systemd1 exited with status 1
+[geom    0.000] launch: want pos Some(1305),Some(140) size 990x1054
+[geom    0.002] launch: created at outer None inner PhysicalSize { width: 990, height: 1054 }
+[geom    0.002] launch: Caps { backend: Wayland, can_position: false, can_stack: false, has_workarea: false, can_focus: false, has_layer_shell: true }
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+phosphor: scope 990x1054 ss3 energy Rg16Float surface Rgb10a2Unorm hw_encode=false
+[geom    0.061] Resized(990x1054) window=WindowId(100505238632992) mini=false entering=false goal=false
+[geom    0.068] Resized(990x1054) window=WindowId(100505238632992) mini=false entering=false goal=false
+{"t":1.0,"fps":58.0,"quiet":false,"active":true,"work_ms":0.6499999761581421,"p99_ms":3.299999952316284,"gpu_ms":0.06791999936103821,"drops":0}
+{"t":2.0,"fps":60.0,"quiet":false,"active":true,"work_ms":0.8299999833106995,"p99_ms":1.2999999523162842,"gpu_ms":0.08668000251054764,"drops":0}
+{"t":3.0,"fps":60.0,"quiet":false,"active":true,"work_ms":0.9800000190734863,"p99_ms":1.2999999523162842,"gpu_ms":0.08020000159740448,"drops":0}
+{"t":4.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5600000023841858,"p99_ms":1.2999999523162842,"gpu_ms":0.0785600021481514,"drops":0}
+{"t":5.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5299999713897705,"p99_ms":1.2899999618530273,"gpu_ms":0.06255999952554703,"drops":0}
+{"t":6.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5799999833106995,"p99_ms":1.2899999618530273,"gpu_ms":0.11292000114917755,"drops":0}
+{"t":7.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.6499999761581421,"p99_ms":1.3200000524520874,"gpu_ms":0.07496000081300735,"drops":0}
+{"t":8.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.6499999761581421,"p99_ms":1.1799999475479126,"gpu_ms":0.11140000075101852,"drops":0}
+{"t":9.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.49000000953674316,"p99_ms":1.3200000524520874,"gpu_ms":0.1151999980211258,"drops":0}
+{"t":10.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.7200000286102295,"p99_ms":1.3200000524520874,"gpu_ms":0.11308000236749649,"drops":0}
+{"t":11.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5600000023841858,"p99_ms":1.2799999713897705,"gpu_ms":0.11180000007152557,"drops":0}
+{"t":12.1,"fps":60.0,"quiet":false,"active":true,"work_ms":0.7300000190734863,"p99_ms":1.2799999713897705,"gpu_ms":0.06480000168085098,"drops":0}
+{"t":13.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5899999737739563,"p99_ms":1.2599999904632568,"gpu_ms":0.11151999980211258,"drops":0}
+{"t":14.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.41999998688697815,"p99_ms":1.2799999713897705,"gpu_ms":0.11151999980211258,"drops":0}
+{"t":15.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.47999998927116394,"p99_ms":1.4299999475479126,"gpu_ms":0.11076000332832336,"drops":0}
+{"t":16.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.550000011920929,"p99_ms":1.4299999475479126,"gpu_ms":0.08743999898433685,"drops":0}
+{"t":17.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.6000000238418579,"p99_ms":1.4600000381469727,"gpu_ms":0.10980000346899033,"drops":0}
+{"t":18.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.6800000071525574,"p99_ms":1.4600000381469727,"gpu_ms":0.11180000007152557,"drops":0}
+{"t":19.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.7099999785423279,"p99_ms":1.4600000381469727,"gpu_ms":0.11776000261306763,"drops":1}
+[geom   19.443] key Character("p") state=Pressed synthetic=false repeat=false
+[geom   19.503] key Character("p") state=Released synthetic=false repeat=false
+{"t":20.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5099999904632568,"p99_ms":1.590000033378601,"gpu_ms":0.1106799989938736,"drops":2}
+[geom   20.812] key Character("m") state=Pressed synthetic=false repeat=false
+[geom   20.813] drain MiniToggle (is_mini=false)
+[geom   20.813] set_mini_mode(true): outer None inner PhysicalSize { width: 990, height: 1054 } banked None
+[geom   20.815] mini-enter goal: 308x308 at Some(1553),Some(108)
+[geom   20.815] Resized(990x1054) window=WindowId(100505238632992) mini=true entering=true goal=true
+[geom   20.873] key Character("m") state=Released synthetic=false repeat=false
+[geom   20.947] goal re-apply: size_ok=false pos_ok=true want 308x308 at None have outer None inner PhysicalSize { width: 990, height: 1054 }
+[geom   21.081] goal re-apply: size_ok=true pos_ok=true want 308x308 at None have outer None inner PhysicalSize { width: 308, height: 308 }
+[geom   21.195] goal ended: size_ok=true pos_ok=true expired=false outer None inner PhysicalSize { width: 308, height: 308 }
+{"t":21.2,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5699999928474426,"p99_ms":1.600000023841858,"gpu_ms":0.025040000677108765,"drops":4}
+{"t":22.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5699999928474426,"p99_ms":1.4500000476837158,"gpu_ms":0.02127999998629093,"drops":4}
+{"t":23.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.4300000071525574,"p99_ms":1.3700000047683716,"gpu_ms":0.026920000091195107,"drops":4}
+{"t":24.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.7599999904632568,"p99_ms":1.3700000047683716,"gpu_ms":0.029519999399781227,"drops":4}
+{"t":25.3,"fps":60.0,"quiet":false,"active":true,"work_ms":1.1799999475479126,"p99_ms":1.1799999475479126,"gpu_ms":0.026799999177455902,"drops":4}
+{"t":26.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.7099999785423279,"p99_ms":1.1399999856948853,"gpu_ms":0.02988000027835369,"drops":4}
+{"t":27.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.699999988079071,"p99_ms":1.1799999475479126,"gpu_ms":0.025280000641942024,"drops":4}
+{"t":28.3,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5,"p99_ms":1.3799999952316284,"gpu_ms":0.026599999517202377,"drops":4}
+{"t":29.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.6700000166893005,"p99_ms":1.3799999952316284,"gpu_ms":0.01979999989271164,"drops":4}
+{"t":30.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.49000000953674316,"p99_ms":1.2699999809265137,"gpu_ms":0.02848000079393387,"drops":4}
+{"t":31.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5699999928474426,"p99_ms":1.190000057220459,"gpu_ms":0.02864000014960766,"drops":4}
+{"t":32.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5799999833106995,"p99_ms":1.190000057220459,"gpu_ms":0.025119999423623085,"drops":4}
+{"t":33.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.4699999988079071,"p99_ms":1.0700000524520874,"gpu_ms":0.021040000021457672,"drops":4}
+{"t":34.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5400000214576721,"p99_ms":1.0399999618530273,"gpu_ms":0.029200000688433647,"drops":4}
+{"t":35.4,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5099999904632568,"p99_ms":1.190000057220459,"gpu_ms":0.020880000665783882,"drops":4}
+{"t":36.5,"fps":60.0,"quiet":false,"active":true,"work_ms":0.44999998807907104,"p99_ms":1.190000057220459,"gpu_ms":0.026480000466108322,"drops":4}
+{"t":37.5,"fps":60.0,"quiet":false,"active":true,"work_ms":0.46000000834465027,"p99_ms":1.159999966621399,"gpu_ms":0.0297200009226799,"drops":4}
+{"t":38.5,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5199999809265137,"p99_ms":1.1299999952316284,"gpu_ms":0.028519999235868454,"drops":4}
+{"t":39.5,"fps":60.0,"quiet":false,"active":true,"work_ms":1.0,"p99_ms":1.0499999523162842,"gpu_ms":0.026680000126361847,"drops":4}
+{"t":40.5,"fps":60.0,"quiet":false,"active":true,"work_ms":0.5,"p99_ms":1.1299999952316284,"gpu_ms":0.02807999961078167,"drops":4}

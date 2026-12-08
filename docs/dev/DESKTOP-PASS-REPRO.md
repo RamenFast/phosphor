@@ -1,0 +1,429 @@
+# Desktop pass: reproduction and the overlay spike (2026-12-07)
+
+Companion to `DESKTOP-PASS-2026-12.md`. Every claim is marked **seen** (with
+the command, log or screenshot it came from) or **reasoned** (follows from
+what was seen or read, not run). Nothing here was committed.
+
+Evidence lives next to this file in `docs/dev/desktop-pass-repro/`
+(`shots/`, `logs/`). Abbreviation below: `R` =
+`/home/ben/Dev/builds/wt/phosphor-pass/docs/dev/desktop-pass-repro`.
+
+## The stage
+
+- Private headless SwayFX, unit `phos-stage-a`: `/opt/swayfx-nexus/bin/sway`
+  (swayfx 0.6-4c11a202, sway 1.12) with
+  `LD_LIBRARY_PATH=/opt/swayfx-nexus/lib/x86_64-linux-gnu`,
+  `WLR_BACKENDS=headless WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128`,
+  `XDG_STATE_HOME` in scratch (so his floating memory was neither read nor
+  written). Output `HEADLESS-1` at 2560x1440, checked with
+  `swaymsg -t get_outputs` before any launch. Config: `R/logs/stage-sway.conf`
+  (his phosphor rule, `swaybg_command -`, no bg line). **seen**
+- Phosphor: the installed `/usr/bin/phosphor` 4.7.4, native Wayland
+  (`DISPLAY` unset, as `phosphor-toggle` does), own `HOME` with a copy of his
+  `settings.json` (`epilepsy_acknowledged` true, `playback_volume` 0,
+  `max_fps` 60, `track_notifications` false), own runtime dir
+  `/run/user/1000/pa`, pinned `PHOSPHOR_CTL_SOCKET`, private D-Bus.
+  Launcher: `R/logs/run-phosphor.sh`. **seen**
+- Input: one long-lived `vinput` (virtual pointer + keyboard) for the whole
+  run. The fullscreen stand-ins log what they receive: a foot terminal running
+  `R/logs/fs-probe.py` (xterm mouse reporting on, every key and click written
+  to a log), and `xev` for the XWayland case (Arc Raiders is XWayland).
+
+## Part 1a: pin
+
+1. Mini via **M**: the window became 308x308 (`window_rect`), container
+   312x312 at **783,191**, border pixel 2. That is the top-left the full window
+   had (sway centered it there); the saved `mini_x/mini_y` 1553,108 was
+   ignored. **seen** (`swaymsg -t get_tree`; `R/shots/p1-01-mini.png`).
+   Cause: winit 0.30.13's Wayland `set_outer_position` is an empty function
+   ("Not possible on Wayland") and `outer_position` returns NotSupported.
+   **read** (`winit-0.30.13/src/platform_impl/linux/wayland/window/mod.rs:263-275`).
+2. Pin via **P**: the setting flips (the right-click menu shows
+   "✓ Pin above (P)", `R/shots/p1b-01-mini-rightclick.png`; the saved
+   settings read `"pinned": true` after quit). Nothing else changes. winit's
+   Wayland `set_window_level` is literally `{}`
+   (`.../wayland/window/mod.rs:430`). **seen + read**. Finding 1 of the
+   working file moves from reasoned to read.
+3. Plain case: a second floating window (foot) moved over the pinned mini and
+   focused. It draws on top of the mini; workspace `floating_nodes` order is
+   `[phosphor, stage-fs]` (last = top). **seen**
+   (`R/shots/p1-03-floating-over-pinned-mini.png`).
+4. Fullscreen case: the same foot made fullscreen on the same workspace. The
+   mini is not visible anywhere; the tree says mini `visible:false`,
+   `fullscreen_mode 0`, foot `fullscreen_mode 1` at 0,0 2560x1440, workspace
+   `fullscreen_mode 1`. **seen** (`R/shots/p1-04-fullscreen-over-pinned-mini.png`).
+5. While covered, phosphor's render loop stops: the fps log jumps from
+   `t=48.5` to `t=78.9` with one line of `fps 0.3` between. A `ctl quit` sent
+   while it was covered timed out after 10 s and ran only when the window was
+   uncovered. **seen** (`R/logs/phosphor-fps.log`). Any overlay design must
+   not depend on the main window's frame callbacks to drive the scope.
+   **reasoned**
+
+## Part 1b: right-click
+
+All with the mini at 783,191 unless named.
+
+| Case | What happened | Mark |
+|---|---|---|
+| Right-click in mini at 900,300 | New toplevel `phosphor-menu`, app_id `phosphor`, container **998,298 564x844** (window 560x840), border **pixel 2**, `focused:true`. That rect is the output center: (2560-564)/2, (1440-844)/2. The card is about 243x653 px at ~1000,300; the rest of the canvas is transparent, and the 2 px focus border outlines the whole 564x844 canvas over the desktop. | seen, `p1b-02-mini-menu-open.png`, `p1b-04-…png` |
+| Escape | Menu closed, focus back to the mini. | seen (tree) |
+| Click on empty desktop (300,1200) | Menu closed (the popup lost focus); focus went to the **workspace**, so the mini lost focus too. | seen (tree) |
+| Click inside the canvas but off the card (1400,1000) | Menu closed (the code's hit test), focus to the mini. | seen (tree) |
+| Second right-click in mini (850,420) while open | Old menu window destroyed (con 11), new one created (con 12) at the **same** 998,298, focused. | seen (tree) |
+| Hover / click a submenu ("Display mode") | Opens as a drop-down directly below the button, inside the card's column, **covering the card's own rows** (Beam color through Mini size: Small). It does not use the spare canvas width. | seen, `p1b-04-mini-menu-after-submenu-click.png` |
+| Mini flush to the bottom-right corner (2248,1128), right-click at 2500,1400 | Menu at 998,298 again, ~1500 px left and ~1100 px up from the cursor. | seen, `p1b-05-mini-at-edge-menu.png` |
+| Full window (moved to 100,100), right-click at 400,900 | Menu at 998,298 again, overlapping the window's right half; nothing ties it to the cursor. | seen, `p1b-07-full-window-menu.png` |
+| Scope while the menu is open | Main window held 60.0 fps (fps log lines `t=214.4…225.6`, menu open), `p99_ms` 1.3–1.6. No stall on this stage. The `drops` counter rose 10→26 over the menu tests. | seen, `phosphor-fps.log` |
+
+So on Wayland: the menu is placed by sway, not at the cursor (always the
+output center on this stage), it is a focused toplevel with the 2 px border
+drawn around a mostly invisible 560x840 canvas, and it steals keyboard focus.
+Dismissal works for Escape, the void and the desktop. Finding 3 moves from
+read to seen.
+
+Side bug found on the way: leaving mini from the bottom-right corner restored
+the full 994x1058 window **at the mini's top-left (2248,1128)**, so only
+312x312 of it was on screen. **seen** (`p1b-06-restore-offscreen.png`, tree).
+Same cause as item 1: the restore's `set_outer_position` does nothing.
+
+Open on his desk, not on the stage: swayfx-nexus keeps floating memory per
+app_id, and the menu shares app_id `phosphor` with the main window, so on his
+desk the menu may land on a remembered rect instead of the center.
+**reasoned**; the stage used a scratch state dir on purpose.
+
+## Part 2: the overlay spike
+
+`spikes/overlay-layer/` (own `[workspace]`, the worktree's `Cargo.lock`
+copied in; resolved sctk 0.19.2, wayland-client 0.31.14, wayland-backend
+0.3.15 `client_system`, wgpu 27.0.1 / wgpu-core 27.0.3 / wgpu-hal 27.0.4,
+raw-window-handle 0.6.2, winit 0.30.13, pollster 0.4.0). Built with
+`nexus-bg env CARGO_TARGET_DIR=…/phosphor-pass/target cargo build --release`.
+
+What it does: own `wl_display` connection (no winit), a
+`zwlr_layer_surface_v1` on **OVERLAY**, anchored top|right, 40 px margins,
+320x320, `keyboard_interactivity none`, an **empty** `wl_region` as input
+region; a wgpu surface from the raw `wl_display` / `wl_surface` pointers; a
+WGSL pass drawing a 22 % glass disc, a ring and a moving Lissajous dot with
+a trail, output premultiplied; paced by `wl_surface.frame` callbacks.
+
+### What the surface offers (seen, `R/logs/overlay.s1.out`)
+
+- adapter `AMD Radeon AI PRO R9700 (RADV GFX1201)`, Vulkan,
+  `is_surface_supported = true`
+- alpha modes **`[Opaque, PreMultiplied]`** (no PostMultiplied, no Inherit)
+- present modes `[Mailbox, Fifo, Immediate]`
+- formats `[Bgra8UnormSrgb, Rgba8UnormSrgb, Rgba16Unorm, Rgb10a2Unorm, Bgra8Unorm, Rgba8Unorm]`
+- First run picked `Rgba16Unorm` and panicked: it needs
+  `TEXTURE_FORMAT_16BIT_NORM`, not enabled on a default device (the BUGLOG #25
+  trap). Fixed by choosing Bgra8Unorm. **seen**
+
+### Proofs on the stage
+
+| Claim | Evidence | Mark |
+|---|---|---|
+| Visible over a fullscreen **Wayland** window (foot, `fullscreen_mode 1`) and animating | `R/shots/p2-01-overlay-over-fullscreen-wayland.png`; two grabs ~1 s apart in `R/shots/strip-p2-motion.png`, dot moved; log 61–63 fps | seen |
+| Visible over a fullscreen **XWayland** window (xev, `shell: xwayland`, `fullscreen_mode 1`) | `R/shots/p2-03-overlay-over-fullscreen-xwayland.png`, `R/shots/p2-03-crop.png`: the white window shows through the disc as grey; corners outside the disc are untouched white (premultiplied alpha correct) | seen |
+| A click on the overlay reaches the window underneath | Wayland: click at 2360,200 logged by foot as SGR `\x1b[<0;214;10M` / `…m` (col 214, row 10, the overlay's spot) in `R/logs/stage-fs2.log`. XWayland: xev logged `ButtonPress … (2360,200), root:(2360,200)` and the release, `R/logs/xev-press-excerpt.log` | seen |
+| The fullscreen window keeps keyboard focus | foot logged keys `a b c` typed after the click; xev logged `KeyPress keycode 38 (a)`; tree `focused:true` on the fullscreen window before and after, the overlay never appears in the tree | seen |
+
+### Beside winit, in one process
+
+`overlay-layer --beside-winit`: the main thread runs a winit 0.30.13 window
+and creates instance → the window's surface → an adapter with
+`compatible_surface` = that surface → the device, in phosphor's order
+(`shell.rs` ~830). A second thread gets clones of the `Instance`, `Adapter`,
+`Device` and `Queue`, opens **its own** wl connection, makes the layer
+surface and its wgpu surface, and renders with the shared device.
+
+- It works: `is_surface_supported = true` for the overlay surface against
+  the host's adapter, no second device, both render, the thread joins and the
+  process exits cleanly. **seen** (`R/logs/overlay.w1.out`, `overlay.w3.out`).
+  The device does **not** need to be created with the overlay's surface; any
+  adapter of the same Vulkan instance that supports it will do. **seen**
+- What breaks, seen: with the host surface on **Fifo**, the overlay thread ran
+  at **30.5–32.9 fps** while the host held 60, and when the host window was
+  covered by the fullscreen xev the overlay **froze completely** (last line
+  `t=12.2`, process alive). A root gdb backtrace
+  (`R/logs/w1-gdb.txt`) shows why: the main thread is inside
+  `wgpu_hal::vulkan::Queue::present` → radv → `wl_display_dispatch_queue`
+  (Fifo waiting on a hidden surface), holding wgpu-core's lock, and the overlay
+  thread waits in `Queue::write_buffer` → `RawRwLock::lock_shared_slow`. It
+  resumed once the host window was uncovered. **seen**
+- With the host on **Mailbox** and paced by a deadline (phosphor's shape:
+  Mailbox-first, rolling deadline), host 59.1–59.2 fps and overlay
+  60.8–62.3 fps, and both kept going with the host covered by the fullscreen
+  window. **seen** (`R/logs/overlay.w3.out`, and over fullscreen
+  `R/shots/p2-05-beside-winit-over-fullscreen-xwayland.png`)
+
+For the real app this means **reasoned** unless marked:
+
+- It can live inside phosphor: own thread, own `wl_display`, sharing
+  `graphics.instance / adapter / device / queue` (all `Clone`). No new
+  dependency beyond what `Cargo.lock` already has (sctk 0.19.2,
+  wayland-protocols-wlr 0.3.12); `wayland-backend` needs `client_system`
+  for `display_ptr()`.
+- Every present on that shared queue must be non-blocking. phosphor's main
+  surface is Mailbox-first, but its ladder falls back to **Fifo** (and the
+  menu popup has the same ladder): on a desk without Mailbox, covering the
+  main window would freeze the overlay exactly as above. The overlay's own
+  surface must not use Fifo either. The seen Fifo deadlock is the reason.
+- Pick the overlay's format with `select_surface_format` (seen panic above).
+- Phosphor's main loop stalls when its window is covered (Part 1a item 5,
+  seen). In overlay mode the scope must be driven by the overlay's frame
+  callbacks (or a timer), not winit redraws, and the beam rendered at the
+  overlay's size: a second `GpuRenderer` on the shared device, or the main
+  renderer pointed at the overlay's texture. `ctl` requests are drained on the
+  render loop and would time out the same way (seen: `ctl quit` timed out
+  while covered).
+- Teardown order: wgpu surface before the `wl_surface`, the thread joined
+  before the device drops. The spike does this and exits 0; phosphor already
+  has two exit SIGSEGVs on record (seam #488), so this path needs its own
+  quit test.
+- Click-through means no pointer at all: no drag, no right-click on the
+  overlay. Position via anchor + margins from settings, toggled by a key /
+  `phosphor ctl` / a sway binding. Its input region could be a small grip
+  instead of empty if a handle is wanted.
+- Not in the sway tree, so `for_window` rules and `swaymsg` criteria do not
+  reach it (seen: absent from `get_tree`). Works on wlroots compositors and
+  KDE; GNOME has no layer-shell, so the overlay must fall back to the normal
+  mini there.
+- Cost to the game: a mapped overlay over a fullscreen client ends direct
+  scanout on a real output and adds a composite pass. A headless stage has
+  no scanout, so this was not measurable here. Still **open**.
+
+### The context menu
+
+The same technique does carry a menu, with a different input setup. A layer
+surface with a real input region gets pointer events, and
+`keyboard_interactivity exclusive` (or `on_demand`) gets Escape. What it cannot
+do is sit "next to the cursor in the mini": a layer surface is placed by
+anchor + margin on an output, and the app does not know where its own
+toplevel is on that output (no global positions on Wayland, seen above).
+
+What I would do:
+
+- **Full window: an in-window egui menu.** The card (~243x653) fits inside
+  the 990x1054 window. No second OS window means no sway placement, no
+  border around a void, and no focus theft. **reasoned**
+- **Mini (and the overlay mode): a full-output, transparent layer surface on
+  the overlay layer** (the rofi pattern): map it on the mini's output
+  (known from `wl_surface.enter`), input region = whole output,
+  `keyboard_interactivity exclusive` while open. The first `wl_pointer.enter`
+  gives the cursor in output coordinates, and the card is drawn there,
+  flipped at the edges by our own code. Any click off the card or Escape
+  closes it, and its wgpu surface lives on the shared device as in the spike.
+  The cost is a small egui input bridge (pointer motion, buttons, wheel,
+  Escape) from sctk events. It also works above a fullscreen game, which an
+  xdg_toplevel menu never can. **reasoned**
+- xdg_popup is the textbook answer (compositor positions it against the
+  parent, flips at edges, grabs for click-away), but it needs the parent's
+  `xdg_surface` on winit's own connection plus the button's serial for the
+  grab. winit 0.30.13 exposes only `xdg_toplevel()` and no serials
+  (`winit/src/platform/wayland.rs:81-84`), so it would need a patched winit.
+  **read + reasoned**. Not my first choice.
+
+## Incidents during the run
+
+- Around 22:13:2x a foreign "Phosphor" window (con 7, 980x640, default
+  settings, green P7 beam) appeared on **my** stage (`wayland-3`) and left
+  again. It was lane c's isolated phosphor: their launcher was rewritten at
+  22:13:31 to `WAYLAND_DISPLAY=/run/user/1000/wayland-2`, and their log shows
+  two starts at 980x640. It shows up in `p1b-01-mini-rightclick.png`. The
+  clean menu shots (`p1b-02` onward) were taken after it was gone. **seen**
+- My first Mailbox run of the host (`w2`) was not paced and ran the host at
+  5,000–7,000 fps on the R9700 for about 15 s while Ben was in a game, until I
+  killed it. Fixed by deadline pacing (`w3`). **seen**
+
+## Cleanup
+
+`phos-stage-a` stopped (`systemctl --user is-active` → inactive), vinput
+killed, phosphor quit through `ctl`, foot/xev/overlay processes gone, the
+private runtime dir `/run/user/1000/pa` removed. Leftover count of my
+processes after the stop: 0. His `wayland-1` and sway IPC socket were never
+used. **seen**
+
+## Caps proof (commit 7713bbf), 2026-12-07 22:39-22:40
+
+Stage `phos-stage-p` (same SwayFX build and config as above), the worktree's
+`target/release/phosphor` with `PHOSPHOR_GEOM_LOG=1`, launcher
+`R/logs/run-phosphor-worktree.sh`, log `R/logs/caps-proof.geom.log`.
+
+| Claim | Evidence | Mark |
+|---|---|---|
+| Launch detects the desk | `launch: Caps { backend: Wayland, can_position: false, can_stack: false, has_workarea: false, can_focus: false, has_layer_shell: true }` | seen |
+| `ctl raise` says what happened | `"status":"ok" … "result":{"raised":false,"reason":"this window system does not let an app raise or focus its own window","fix":"focus it from the compositor, for sway: swaymsg '[app_id=phosphor] focus'"}` | seen |
+| P explains itself | toast at the window's foot: "On Wayland a window cannot raise itself. Float mode will do this here." (`R/shots/caps-01-pin-toast.png`) | seen |
+| Mini-enter no longer chases a position | `goal re-apply: … want 308x308 at None`, then `goal ended: size_ok=true pos_ok=true expired=false` 0.38 s after M | seen |
+
+One wrong line found: `mini-enter goal: 308x308 at Some(1553),Some(108)` prints
+the saved position, not the goal's (which is None). The log line lies; the
+behavior is right. Fixed in the next commit.
+
+Stage stopped, vinput killed, `/run/user/1000/pp` removed, swaybg count 1 (his). **seen**
+
+## Float slice 1 proof (7683497 + a24976a, stage phos-stage-p, 22:53-23:02, written 2026-12-07 23:03)
+
+Signal: a 220 / 330.5 Hz stereo tone played by `pw-cat` into an unlinked stream
+(`node.autoconnect=false`, checked unlinked at volume 0 first), then
+`pw-link`ed by hand to `phosphor-scope:input_FL/FR`. It reaches the scope and
+no sink, so nothing sounds on the desk.
+
+What the stage showed:
+
+- P with the window focused: `float: on, Place { TopRight, 24, 96, 280 }, format
+  Rgb10a2Unorm, present Mailbox`; sway lists a layer surface `phosphor-float`
+  on `overlay`, 280x280 at 2256,96. The square holds 28,784-30,980 lit pixels
+  of 78,400 with the tone and 0 in silence: only the beam is drawn, no backing.
+  `desktop-pass-repro/float1-on-stage.png`
+- A fullscreen stand-in (foot, `fullscreen_mode 1`, focused; phosphor's own
+  window `visible:false`): the beam stays above it.
+  `desktop-pass-repro/float1-over-fullscreen.png`. Keys `a`, `b` and a left
+  click at the float's centre (2396,236) all arrive in the stand-in's log:
+  focus kept, input passes through.
+- `ctl raise` and `ctl mode ring` answer while the window is covered (the
+  deadline tick drains control). fps log holds 60.0 the whole time.
+- `ctl quit` while floating and covered: process gone, layer list `[]`, 0
+  lines matching error|panic|validation.
+- P five times in a row: layers 1, 0, 1, 0, 1; exactly one `phosphor-float`
+  thread alive after the third open.
+
+Two faults this proof found in 7683497, fixed in a24976a and re-run:
+
+1. **1,199.9 fps for a second** after `ctl target` (fps log, t=127.4). The
+   deadline path has no frame callback under it, and egui's "repaint now"
+   during a fade set the deadline to now. Fix: `float_floor()`. Same trigger
+   after the fix: 64.7 peak.
+2. **Hang on the second float open.** gdb on the stuck process:
+   `Overlay::open -> create_surface -> gles::egl::Inner::drop ->
+   wl_proxy_marshal -> pthread_mutex_lock`. The GL backend inside
+   `Instance::default()` rebinds EGL to each new surface's wl_display and
+   tears the old binding down at the next one; the first float's connection
+   was already closed. Fix: the instance is Vulkan alone (all backends only
+   as fallback), float refuses off Vulkan. Threads 19 -> 13.
+
+Found and not fixed yet (slice 2):
+
+- `ctl target ""` and `ctl target <a stream node id>` both answer
+  `status ok`; the second leaves capture dead (`active:false`). An ok that
+  is not true.
+- Over a mid-grey backdrop the beam's fading tail reads darker than the
+  backdrop (alpha = 2 x brightness over a dim colour). It looks like a soft
+  shadow here; over a bright game it will be a darker one. Decide it with the
+  vignette.
+- The tone overfilled the 280 square and clips at its edges: the look needs
+  the vignette's falloff, or gain headroom in float.
+- Not run: the right-click menu popup after a float (same create_surface
+  path, now without GL), an XWayland fullscreen stand-in under this build
+  (the spike covered it), scale > 1.
+
+Stage stopped, vinput and tails killed by PID, `/run/user/1000/pp` removed,
+units 0, swaybg 1 (his). **seen**
+
+## Float slice 2 proof (look + `ctl float`)
+
+Stage phos-stage-p, 2026-12-07 23:14:04 to 23:15:15, build cc48f4a (03e94f2 look + cc48f4a ctl), proof tone linked.
+Seen by hand, each from the command's own output:
+
+- `ctl float` before anything: `on:false, corner tr, inset [24,96], size 280, backing vignette` (the settings defaults).
+- `ctl float on`: layer list shows `phosphor-float`, overlay, 280x280 at 2256,96. Log: `format Bgra8Unorm` (slice 1 ran on Rgb10a2Unorm, two bits of alpha).
+- Looks, one crop each, side by side in `desktop-pass-repro/float2-looks.png` (vignette 0.45 / backing off / solid 0.45 / vignette 0.8 at opacity 1). I looked: the figure now ends inside the square with a soft fade, no cut edge; solid shows a faint square pane; no box in the other three.
+- The colour differs across the four crops. That is the stage's Custom theme drifting, not the veil: brightest pixel at fixed settings two seconds apart (142,120,255) then (121,120,255); then off (121,121,255), solid 1.0 (121,126,255), solid 0.45 (121,135,255), vignette 0.45 (121,150,255).
+- `corner bl`, `size 400`, `inset 40 40` on a live float: layer list 400x400 at 40,1000; 17,715 lit pixels in that square (`float2-moved.png`).
+- Refused: `size 20` and `corner middle` answer status error with the range.
+- `float off` (layer list empty), then toggle on, off, on: the layer is back, the process alive. The second open is the one that crashed before a24976a.
+- Peak fps in the whole run 60.1 on the 60 Hz stage. 0 lines matching error or panic in the log.
+- The stage's settings.json holds all seven float keys as last set.
+
+Not shown by this run:
+- The stage backdrop is black, so the vignette's dimming and the beam's look over a BRIGHT picture are unseen. Needs a light fullscreen stand-in.
+- 165 Hz. Ben, 23:14: 「165fps would be ideal」. float_hz() is cap, else monitor_hz, else 60; the stage output is 60 Hz. Next: the stage at 2560x1440@165 and the fps log.
+- Scale > 1, XWayland stand-in under this build, the right-click popup after a float.
+
+Stage down and checked 23:15:15 (units 0, swaybg 1, helpers 0).
+
+## 165 Hz, covered ctl, bright backdrop (stage, 2026-12-07 23:18-23:25)
+
+Stage output set to 2560x1440@165 (`current_mode.refresh` 165000); phosphor logged `pacing at 165.0 Hz (monitor)`.
+
+**165.** `max_fps` is a cap and wins over the monitor: with the stage's old `max_fps: 60` the float ran 60.0 on the 165 Hz output. With `max_fps: 165` (what Ben's own settings.json holds), proof tone linked:
+
+| state | fps log, last lines |
+|---|---|
+| float on, main window visible | 165.0 165.0 165.0 164.9 |
+| float on, main window under a fullscreen window | 165.0 165.0 165.0 165.1 165.0 |
+
+At t=76.5 covered: `work_ms` 0.32, `p99_ms` 0.49, `gpu_ms` 0.019. This is phosphor's own tick rate (frames it rendered and presented); what the game loses to it is p6, unmeasured.
+
+Open: a phosphor **launched** under a fullscreen window never logs a pacing line (`current_monitor()` has no answer for an unmapped window), so `monitor_hz` stays 0 and the float falls to the cap, or to 60 when `max_fps` is 0. The overlay knows its own output and could answer.
+
+**Covered ctl (slice 2 d).** Before: float toggled off under the fullscreen window, then `ctl float on` = `timed out waiting for the shell (10 s)` (23:20:21); a phosphor launched covered answered nothing (23:19:08). After 2db0b8d, launched covered with the float off: float on 55 ms, off 3 ms, on 55 ms, off 5 ms, status 53 ms; 3 `covered wake` lines; 0 fps lines in 2 s with the float off (nothing drawn while hidden).
+
+**Bright backdrop.** `run-fs.sh stage-fs <hex>` gives the stand-in a colour. Over #d8d8d8 (bright-looks.png: vignette 0.45, off, solid, vignette 0.80): with no backing the beam is a thin mint line with a dark edge, legible, no glow (added light has nowhere to go over near-white); solid is a hard grey square; the vignette's edge is soft, no box or banding seen. Ladder 0.45 / 0.6 / 0.7 / 0.8 over grey and over #6fa8dc (strength-ladder.png): default moved 0.45 → 0.6. The outermost lobes of a full-scale trace sit in the veil's fade and thin out at low strength.
+
+**Closed 23:27 (the open line above):** the overlay reports its own output's refresh and `float_cadence` holds it under the cap. Launched covered on the 165 Hz stage output, fps log after `float on`: `max_fps` 0 → 165.0 165.0 165.0; 240 → 165.0 165.0 165.0; 60 → 60.0 60.0 60.0; 165 → 165.0 165.0 165.0. No pacing line in any of the four (the main window still cannot name its monitor; the float no longer needs it to).
+
+**Pin control (slice 2 g), 23:29-23:30.** Mini, float on, right-click: the row reads "Float over games (P)", checked, live (pin-row-float.png); a left click on it took the float down (`layer_shell_surfaces` length 0, `ctl float` on:false). Not looked at: the toolbar pin's lit state in the full window. The menu in that shot is still the 564x844 bordered toplevel (p7).
+
+**ctl target (slice 2 e), 23:34.** `""` → error `no target id given`; `87` → `no capture target with id '87' right now`; `mix:app:nope` → `no app stream with id 'app:nope' right now`; each with `fix: one of: <the ids that exist>`. A listed id → ok.
+
+† The stage phosphor sees Ben's real PipeWire graph. The "listed id" I took was the first in the list, which was `app:ARC Raiders`: his game was still running (launch tree up 22,074 s at 23:35:18, GPU 89 %), so the stage instance linked itself to his game's stream from 23:34:50 to 23:35:02, when `ctl capture off` took it down (checked: ARC Raiders' ports linked to his sound card only). A capture link is a second listener, not a reroute; what he heard, I cannot check. On this stage a target id is named by hand, never taken from the live list.
+
+**Slice 2 (f), buffer scale (faa9daf), stage, 23:42:06.** `swaymsg output HEADLESS-1 scale N` with the float on and a tone linked. Log: launched at scale 2 `float: buffer 560x560 at scale 2`; scale 1 `280x280 at scale 1`; scale 2 `560x560 at scale 2`; scale 1.5 keeps 560 (integer buffer scale 2, the compositor downsamples). Layer extent stays 280x280 logical at every step (x 2256 / 976 / 1402), fps 165.0 after each, process alive, no error line. Looked at: desktop-pass-repro/scale-pair.png (left scale 1 enlarged 2x, right native scale 2): same figure, same beam width against the square, the right one smoother. Not run: a fractional-scale protocol (wp_fractional_scale) path; the float uses integer buffer scale only.
+
+**Slice 2 leftovers, stage, read 23:44:24 (build faa9daf).**
+- Toolbar pin in the full window: lit with the float on, unlit with it off, and the scope area shows the placard 'Floating over games · P brings it back' (looked at: desktop-pass-repro/full-pin-pair.png, top on, bottom off). The lit fill is a quiet grey, the same weight as the other toggles.
+- Right-click with the float on: the menu window opens and draws its rows, 'Float over games (P)' checked, fps stays 165.0 (looked at: desktop-pass-repro/rc-after-float.png). It is still the 564x844 bordered toplevel at 998,298, away from the click at 850,600: the MENU slice's job.
+- XWayland stand-in (xev, fullscreen, focused), float on: a left click at 2396,236 (inside the float's square) reached xev at root:(2396,236), a P key reached xev as keysym p and did not toggle the float, focus stayed on xev, the layer stayed 280x280 at 2256,96, fps 165.0. Same click with the float off: same coordinates. One odd read first: a click after a repeated abs to the spot the pointer was already on arrived at root:(2559,0); it did not repeat once the pointer was moved away and back, with the float on or off. Cause not found; it is the stage's virtual pointer, not seen to depend on the float.
+
+**Float text proof (1f135f7, stage phos-stage-p, read 2026-12-07 23:52:49 PST).** Silent tagged FLACs (`galore` by `Oklou` with a cover; one with a 68-character title) opened with `ctl open`, float on at the defaults. Looked at `desktop-pass-repro/float-text-five.png`: the line `galore — Oklou` with its art at the bottom-left; `165 fps` top-right after one F; the five-row plate top-left after a second F; the line gone 3.5 s later; the long title ending `fit i…` inside the square with no art. Looked at `desktop-pass-repro/float-text-bright-and-mini.png`: over a light (#d8dcd0) fullscreen window the plates read as grey slabs with the text legible, and the mini window draws the same line and plate (its dashed corner marks are still there: design item 1, not built yet). fps log through it: 165.0, 165.1, 164.9. No error or validation line in the log. Not looked at: scale 2 for the text, an external (MPRIS) track's art, the line over a real game.
+
+## Menu proof (3c974d2) — 2026-12-08 00:15:52 PST
+
+Stage phos-stage-p (headless SwayFX, native Wayland, 2560x1440@165), runs menu..menu4.
+
+SEEN (shots in desktop-pass-repro/menu-*.png):
+- Full: right-click on the scope opens the card at the pointer (14 rows with Quit, Live header); near the right/bottom edge it flips and stays inside; Mode page has the back header and the current bar; Esc goes back to a whole root, Esc again closes; a left press outside closes; a Stats cell keeps it open and the plate changes; with a track the header reads "galore — Oklou" with three transport glyphs (no tofu).
+- Mini: the sheet fills the square; one phosphor node in get_tree throughout; 10 rows at 312 and 280, 8 rows at 200 ("Mode  Ring · oscillo… ›": the value gives way, the label stays whole); Size M from the sheet grows the window and the sheet stays; second right-click closes.
+- Mini gestures by numbers: a middle drag of 100,80 moved the window 300,200 -> 394,276; a south-east corner drag of 40 grew 284 -> 318, square; a plain click changed nothing; a double click restored 1100x700. Log: "mini gesture: WmMove", "WmResize(SouthEast)", "Restore".
+
+Three defects the stage showed, fixed before the commit:
+1. the card was cropped to the previous page's height (an egui Area hands its last size down; ui.set_max_height now sets the room);
+2. the track line and stats showed through under the sheet's text (they step back while the sheet is open);
+3. a silent scope kept its old-size picture after Size S (a changed scope size wakes it). Pre-existing; the old size submenu had it too.
+
+NOT looked at: X11/XWayland path of the new grab; scale 2; the 400 ms pointer-leave close was seen only as "Size S shrank the window from under the pointer and the sheet closed", not timed; the centred picture after a preset shrink was not re-shot after fix 3 (Size M grow re-drew a live figure, which proves little: a tone was playing).
+
+Found, not fixed here:
+- EVERY quit of phosphor segfaults on Wayland, the installed 4.7.4 included: SIGSEGV in wl_proxy_destroy at exit (coredumpctl list since 2026-12-07 20:00: 28 phosphor dumps, 8 of them /usr/bin/phosphor). My "no error line" greps never saw it because it happens after the log ends.
+- A relaunch on this stage inherits the previous window's size (full chrome squeezed into 312 after a quit in mini); the app asked for 1096x696 both times. Stage/compositor side or not: unknown.
+- MISS, mine: ctl open of the silent galore.flac let the folder playlist walk on to tone.wav, which played into Ben's real output for 138 s (three stretches, 00:06-00:13). tone.wav now lives in p/sound/. Rule: a stage folder that the player can walk holds silent files only.
+
+## Quit crash (p11)
+
+Written 2026-12-08 00:20:17. Every quit on Wayland segfaulted in wl_proxy_destroy after the last log line. Fresh dump of the branch build (pid 1999895): the thread is smithay_clipboard::worker::worker_impl dropping its State (ZwpPrimarySelectionDeviceManagerV1::destroy) after run_app had dropped the event loop and disconnected the display. Fix 7449062: ApplicationHandler::exiting drops the float, then the graphics, while the connection is alive. Proof: phosphor dumps since 12-07 20:00 counted now = 31; the count stayed 31 across six quits of the fixed build (ctl quit from full twice, from mini 318, with the float on, swaymsg kill, after playing galore.flac), where each quit of an older build added one. Of the dumps, 8 are from /usr/bin/phosphor (installed 4.7.4), which keeps crashing on quit until the deb lands. Not tried: X11, tray quit, session logout. A quit check is the coredump count, never a grep of the log.
+
+## Mini look (p8, first slice)
+
+Written 2026-12-08 00:26:43, commit 714ed30, on the stage at ui_style basalt, glass on, mini 318 (314 of picture inside a 2 px sway border). Edge: with the pointer inside, the first picture pixel on the left and on the top is #505150; outside it is #020302. The right and bottom edges were not sampled (my crop argument was wrong). The first try stroked palette.line_strong and the pixel read #010101: basalt's line_strong is black, so the edge is now the picture's ink at 32 %. Recall, by lit pixels (gray over 35 %) in a 200x38 box at the line's place, galore.flac (silent) opened at t=0: 649 at 2.0 s, 0 at 12.0 s pointer outside, 649 at 12.6 s inside, 649 at 17.6 s, 0 at 18.2 s outside, 0 inside after stop. The full window's card looked at once (shots/look-card.png): art, galore, Oklou — galore, text centred on the art. A relaunch after a quit from the mini came up at 318x318 again (the inherit note above), and the quit added no dump (31 -> 31). The green mark: in look-mini-out.png it sits at the TOP-RIGHT corner, screen x 604-616, y 194-205, for a window whose top edge is y 200, so part of it is above the window and it is not something Phosphor draws inside its surface. Not identified. Not looked at: recall for a linked MPRIS player (none on the stage; recall_pick has the test), light ui styles, scale 2.
+
+## Colour (p8, second slice) — 2026-12-08 00:39:27
+
+Commits 4f37531 (tokens) and e7f0b22 (rail, labels, selection). Stage: FULL 1100x700 at 300,200, glass off (settings.json scope_glass=false, set by hand for the measurement).
+
+- Hairline = line_strong over the panel, sampled from the grab: basalt #5a5958 (want #5a5958), blossom_dark #695b63 (want #6a5b63), paper #b0aba2 (computed #b0aca2).
+- Rail: one look, blossom_dark top bar (shots/col2-bd-top.png). Seek bar 2 rows at rest (window y 171-172), 6 rows hovered (169-174).
+- Seen, not chased: one full-width row of #000000 at the bottom of the full window (window y 697 of 700, 1096 px, just inside sway's border) in shots/col-basalt.png; the mini had no such row. The seek rail's line colour covers about 438 px of a row in a 1096 px window: the transport row's width split is 4.9.0's.
+- Not looked at: settings rows, kit editor, combo selected row, the sheet's beam bar, arrow keys, light styles for the widgets, scale 2.
+
+## Unseen rows, launch size, quiet line (p8, third slice, 632b6cb)
+
+Written 2026-12-08 00:54:45 by Nexus, stage phos-stage-p, builds col3–col7.
+
+- Looked at, fine: settings rows Focus and Glass tint (rail, value box, name; the disabled row dims) in blossom_dark and paper; MODE combo open, selected row = wash + stroke + ink text; mini sheet (Backing/Stats segments in beam ink, Live square in beam colour). In paper with Glass scope on, the settings panel reads greyer than the top bar: it is translucent over the black picture.
+- **Quit from the mini, relaunch = full window at 314x314.** Cause: swayfx-nexus `floating-memory.tsv` replays the last floating size per app (log: Resized(1096x696), then Resized(314x314) 5 ms later). His desk has the same file (`~/.local/state/swayfx-nexus/floating-memory.tsv`, two phosphor rows on DP-1). Fixed in the app: `launch_size_fix`. Seen: relaunch after a quit from the mini → rect 1100x700, twice. The position is still the compositor's replay.
+- **"no signal" line cut at both edges in the mini** → `on_picture::quiet_line`, elided; text x 11..303 of 0..313.
+- **The line (and resting dot) did not appear on the mini until the pointer came by** → chrome marked dirty at sleep and wake. Seen after: present ~1 s after entering the mini, pointer never inside. Not checked: the line leaving when signal returns.
+- Esc in the plain full window quits (the v3 cascade compose → fullscreen → mini → close, keyboard.rs `escape_step`). It cost me the stage's phosphor once (two queued Esc, the second with nothing open). Kept as is for 4.8.0; my lean for 4.9.0: the last step does nothing in a normal window, Q quits. Ben's call if he likes the old way.
+- The vines and small flowers on window corners and the screen edge in my shots are swayfx-nexus plants, not Phosphor's. That also closes the earlier "green mark near the top corner".
+- † Stage method: `v` only queues to vin.cmds and returns at once. Every shot before 00:43 in this slice that followed a `v … "sleep N"` without a shell sleep was taken before the input ran. Use `vs` (v + a shell sleep of the queued total + 300 ms).
+- A fresh launch goes LIVE on the default output's monitor (capture only, no sound out). Stage `settings.json` scope_glass is back to true.

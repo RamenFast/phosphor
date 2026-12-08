@@ -1,0 +1,23 @@
+[package]
+name = "overlay-layer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike: a wlr-layer-shell OVERLAY surface, click-through, drawn with wgpu (desktop pass 2026-12)"
+
+# standalone: not a member of the phosphor workspace
+[workspace]
+
+[dependencies]
+# versions pinned to the phosphor worktree's Cargo.lock (winit 0.30.13's own sctk)
+smithay-client-toolkit = { version = "=0.19.2", default-features = false }
+wayland-client = "=0.31.14"
+wayland-backend = { version = "=0.3.15", features = ["client_system"] }
+wgpu = "=27.0.1"
+raw-window-handle = "=0.6.2"
+pollster = "=0.4.0"
+# only for --beside-winit: the overlay thread next to a winit 0.30 event loop
+winit = "=0.30.13"
+
+[profile.release]
+debug = false

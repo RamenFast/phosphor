@@ -1,0 +1,62 @@
+overlay: layer surface on OVERLAY, anchor top|right, 320x320, input region empty, keyboard none
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+overlay: adapter "AMD Radeon AI PRO R9700 (RADV GFX1201)" backend Vulkan; is_surface_supported = true
+overlay: alpha_modes [Opaque, PreMultiplied]
+overlay: present_modes [Mailbox, Fifo, Immediate]
+overlay: formats [Bgra8UnormSrgb, Rgba8UnormSrgb, Rgba16Unorm, Rgb10a2Unorm, Bgra8Unorm, Rgba8Unorm]
+overlay: chose alpha PreMultiplied, format Bgra8Unorm, present Mailbox
+overlay: configure serial 204 size 320x320
+overlay: configure serial 205 size 320x320
+overlay: t=1.0 fps=63.5
+overlay: t=2.0 fps=61.7
+overlay: t=3.0 fps=61.6
+overlay: t=4.0 fps=61.5
+overlay: t=5.0 fps=61.6
+overlay: t=6.0 fps=61.6
+overlay: t=7.0 fps=61.7
+overlay: t=8.1 fps=61.6
+overlay: t=9.1 fps=61.5
+overlay: t=10.1 fps=61.4
+overlay: t=11.1 fps=61.6
+overlay: t=12.1 fps=61.6
+overlay: t=13.1 fps=61.7
+overlay: t=14.1 fps=61.7
+overlay: t=15.1 fps=61.7
+overlay: t=16.1 fps=61.5
+overlay: t=17.1 fps=61.6
+overlay: t=18.1 fps=61.5
+overlay: t=19.1 fps=61.7
+overlay: t=20.1 fps=61.5
+overlay: t=21.1 fps=61.7
+overlay: t=22.1 fps=61.5
+overlay: t=23.2 fps=61.5
+overlay: t=24.2 fps=61.6
+overlay: t=25.2 fps=61.7
+overlay: t=26.2 fps=61.7
+overlay: t=27.2 fps=61.7
+overlay: t=28.2 fps=61.8
+overlay: t=29.2 fps=61.7
+overlay: t=30.2 fps=61.8
+overlay: t=31.2 fps=61.6
+overlay: t=32.2 fps=61.3
+overlay: t=33.2 fps=61.2
+overlay: t=34.2 fps=61.5
+overlay: t=35.2 fps=61.6
+overlay: t=36.2 fps=61.6
+overlay: t=37.3 fps=61.5
+overlay: t=38.3 fps=61.5
+overlay: t=39.3 fps=61.6
+overlay: t=40.3 fps=61.6
+overlay: t=41.3 fps=61.6
+overlay: t=42.3 fps=61.5
+overlay: t=43.3 fps=61.7
+overlay: t=44.3 fps=61.5
+overlay: t=45.3 fps=61.5
+overlay: t=46.3 fps=61.6
+overlay: t=47.3 fps=61.6
+overlay: t=48.3 fps=61.6
+overlay: t=49.3 fps=61.6
+overlay: t=50.3 fps=61.6
+overlay: t=51.3 fps=61.7
+overlay: t=52.4 fps=61.7
+overlay: t=53.4 fps=61.7

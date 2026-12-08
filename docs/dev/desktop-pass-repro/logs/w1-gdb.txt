@@ -1,0 +1,161 @@
+[New LWP 1494562]
+[New LWP 1494561]
+[New LWP 1494560]
+[New LWP 1494559]
+[New LWP 1494558]
+[New LWP 1494557]
+[New LWP 1494556]
+[New LWP 1494555]
+[New LWP 1494554]
+[New LWP 1494541]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x000075007311b75d in __GI___poll (fds=0x7ffcfc7b4800, nfds=1, timeout=-1) at ../sysdeps/unix/sysv/linux/poll.c:29
+
+warning: 29	../sysdeps/unix/sysv/linux/poll.c: No such file or directory
+
+Thread 11 (Thread 0x75005afff6c0 (LWP 1494541) "overlay-la:cs0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x5ac9cd963718) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x5ac9cd963718) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5ac9cd963718, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x5ac9cd9636c0, cond=0x5ac9cd9636f0) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x5ac9cd9636f0, mutex=0x5ac9cd9636c0) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 10 (Thread 0x75005a5fb6c0 (LWP 1494554) "overlay:disk$0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x5ac9cd925028) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x5ac9cd925028) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5ac9cd925028, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x5ac9cd924fd0, cond=0x5ac9cd925000) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x5ac9cd925000, mutex=0x5ac9cd924fd0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007500607ac6fd in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#6  0x000075006078169b in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#7  0x00007500607ac65c in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 9 (Thread 0x7500595f96c0 (LWP 1494555) "overlay:disk$0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x5ac9cd91c038) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x5ac9cd91c038) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5ac9cd91c038, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x5ac9cd91bfe0, cond=0x5ac9cd91c010) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x5ac9cd91c010, mutex=0x5ac9cd91bfe0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007500607ac6fd in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#6  0x000075006078169b in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#7  0x00007500607ac65c in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 8 (Thread 0x750059dfa6c0 (LWP 1494556) "overlay"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00005ac9a63fcbe5 in parking_lot::raw_rwlock::RawRwLock::lock_shared_slow ()
+#2  0x00005ac9a6160882 in wgpu_core::device::queue::Queue::write_buffer ()
+#3  0x00005ac9a60a9fbb in wgpu_core::device::queue::<impl wgpu_core::global::Global>::queue_write_buffer ()
+#4  0x00005ac9a608be76 in wgpu::api::queue::Queue::write_buffer ()
+#5  0x00005ac9a6022410 in overlay_layer::Overlay::render ()
+#6  0x00005ac9a6066ca6 in wayland_client::event_queue::queue_callback ()
+#7  0x00005ac9a606756c in wayland_client::event_queue::EventQueue<State>::dispatching_impl ()
+#8  0x00005ac9a6067e22 in wayland_client::event_queue::EventQueue<State>::blocking_dispatch ()
+#9  0x00005ac9a6020e2e in overlay_layer::run_overlay ()
+#10 0x00005ac9a606bc65 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#11 0x00005ac9a605bc50 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#12 0x00005ac9a65ab1bf in <std::sys::thread::unix::Thread>::new::thread_start ()
+#13 0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#14 0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 7 (Thread 0x7500589f86c0 (LWP 1494557) "overlay:disk$0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x750050018ee8) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x750050018ee8) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x750050018ee8, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x750050018e90, cond=0x750050018ec0) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x750050018ec0, mutex=0x750050018e90) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 6 (Thread 0x750043bf96c0 (LWP 1494558) "overlay-la:sh0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x750050016b10) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x750050016b10) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x750050016b10, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x750050016ab8, cond=0x750050016ae8) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x750050016ae8, mutex=0x750050016ab8) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 5 (Thread 0x7500337fe6c0 (LWP 1494559) "overla:sh_opt0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x750050016cc0) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x750050016cc0) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x750050016cc0, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x750050016c68, cond=0x750050016c98) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x750050016c98, mutex=0x750050016c68) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 4 (Thread 0x750032ffd6c0 (LWP 1494560) "overla:traceq0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x75005005b660) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x75005005b660) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x75005005b660, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x75005005b608, cond=0x75005005b638) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x75005005b638, mutex=0x75005005b608) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 3 (Thread 0x7500327fc6c0 (LWP 1494561) "overlay-:gdrv0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x75005009fb20) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x75005009fb20) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x75005009fb20, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x75005009fac8, cond=0x75005009faf8) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x75005009faf8, mutex=0x75005009fac8) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 2 (Thread 0x750031ffb6c0 (LWP 1494562) "overlay-la:gl0"):
+#0  0x0000750073098e31 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7500500d46ec) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x7500500d46ec) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x7500500d46ec, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000075007309b8ad in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x7500500d4690, cond=0x7500500d46c0) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x7500500d46c0, mutex=0x7500500d4690) at ./nptl/pthread_cond_wait.c:627
+#5  0x000075005b6621ad in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#6  0x000075005b629fcb in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#7  0x000075005b6620dc in ?? () from /lib/x86_64-linux-gnu/libgallium-26.3.1 - kisak-mesa PPA.so
+#8  0x000075007309cb64 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#9  0x0000750073129e8c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 1 (Thread 0x750073271c40 (LWP 1494538) "overlay-layer"):
+#0  0x000075007311b75d in __GI___poll (fds=0x7ffcfc7b4800, nfds=1, timeout=-1) at ../sysdeps/unix/sysv/linux/poll.c:29
+#1  0x000075007339f2ec in wl_display_dispatch_queue () from /lib/x86_64-linux-gnu/libwayland-client.so.0
+#2  0x00007500605f6d16 in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#3  0x00007500605e93cf in ?? () from /lib/x86_64-linux-gnu/libvulkan_radeon.so
+#4  0x00005ac9a61c900a in <wgpu_hal::vulkan::Queue as wgpu_hal::Queue>::present ()
+#5  0x00005ac9a60d66df in <Q as wgpu_hal::dynamic::queue::DynQueue>::present ()
+#6  0x00005ac9a6114275 in wgpu_core::present::<impl wgpu_core::instance::Surface>::present ()
+#7  0x00005ac9a60b55d7 in wgpu_core::present::<impl wgpu_core::global::Global>::surface_present ()
+#8  0x00005ac9a608bde8 in wgpu::api::surface_texture::SurfaceTexture::present ()
+#9  0x00005ac9a6028fc9 in <overlay_layer::Host as winit::application::ApplicationHandler>::window_event ()
+#10 0x00005ac9a60565b7 in core::ops::function::impls::<impl core::ops::function::FnMut<A> for &mut F>::call_mut ()
+#11 0x00005ac9a60300bd in winit::platform_impl::linux::wayland::event_loop::EventLoop<T>::pump_events ()
+#12 0x00005ac9a603218b in winit::platform_impl::linux::wayland::event_loop::EventLoop<T>::run_on_demand ()
+#13 0x00005ac9a6021f35 in overlay_layer::main ()
+#14 0x00005ac9a606bc33 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#15 0x00005ac9a60686e9 in std::rt::lang_start::{{closure}} ()
+#16 0x00005ac9a65a5134 in std::rt::lang_start_internal ()
+#17 0x00005ac9a602aa35 in main ()
+[Inferior 1 (process 1494538) detached]
