@@ -2971,11 +2971,15 @@ impl Shell {
     fn float_frame(&mut self, graphics: &mut Graphics, samples: &[f32],
                    advancing: bool) {
         let Some(mut float) = self.float.take() else { return };
+        let float_scale = float.scale() as f32;
         if (advancing || float.dirty)
             && let Some((frame, width, height)) =
                 float.acquire(&graphics.device)
         {
             float.dirty = false;
+            if float.take_resized() {
+                geom_log!("float: buffer {width}x{height} at scale {float_scale}");
+            }
             let segments = if advancing {
                 self.scope_segments(graphics, samples, width, height)
             } else {
@@ -2989,9 +2993,13 @@ impl Shell {
                 if let Err(error) = gpu.resize(width, height) {
                     eprintln!("phosphor: float resize: {error}");
                 }
+                // beam width is logical px on the float's own output
+                let window_scale = gpu.display_scale;
+                gpu.display_scale = float_scale;
                 if advancing {
                     gpu.advance(&segments);
                 }
+                gpu.display_scale = window_scale;
                 // the float's look rides on the renderer for this one
                 // composite; the window's own values come back after
                 let window_alpha = gpu.scope_alpha;
@@ -3034,8 +3042,6 @@ impl Shell {
         }
     }
 
-    /// The float's cadence: the user's cap, else the monitor's refresh,
-    /// else 60. Never uncapped: every float frame is taken from a game.
     /// Whether the pin control shows as on: the float where the float is
     /// the pin, the saved window level where the WM stacks.
     pub(crate) fn pin_is_on(&self) -> bool {
@@ -3046,6 +3052,8 @@ impl Shell {
         }
     }
 
+    /// The float's cadence: the user's cap, else the monitor's refresh,
+    /// else 60. Never uncapped: every float frame is taken from a game.
     fn float_hz(&self) -> f64 {
         let own = self.float.as_ref().and_then(|float| float.refresh_hz());
         float_cadence(self.settings.max_fps, own, self.monitor_hz)

@@ -123,6 +123,8 @@ struct Signals {
     quit: AtomicBool,
     /// refresh of the output the surface is on, in mHz; 0 until it enters one
     refresh_mhz: AtomicU32,
+    /// buffer scale the compositor wants for the surface; 0 until it says
+    scale: AtomicU32,
 }
 
 /// The dispatch thread's state: it answers the protocol and raises signals.
@@ -155,6 +157,11 @@ pub(crate) struct Overlay {
     surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     applied: (u32, u32),
+    /// the buffer scale the surface has been told; a new one rides the first
+    /// frame that is already the new size
+    scale_sent: u32,
+    /// the buffer changed size since the shell last asked
+    resized: bool,
     layer: Option<LayerSurface>,
     connection: Connection,
     queue_handle: QueueHandle<Wire>,
@@ -288,6 +295,8 @@ impl Overlay {
             surface: Some(surface),
             config,
             applied: (0, 0),
+            scale_sent: 1,
+            resized: false,
             layer: Some(layer),
             connection,
             queue_handle,
@@ -315,6 +324,16 @@ impl Overlay {
         }
     }
 
+    /// Buffer pixels per logical pixel on the output the float is on.
+    pub(crate) fn scale(&self) -> u32 {
+        self.signals.scale.load(Ordering::Acquire).max(1)
+    }
+
+    /// True once per change of the buffer's size, for the log.
+    pub(crate) fn take_resized(&mut self) -> bool {
+        std::mem::take(&mut self.resized)
+    }
+
     pub(crate) fn format(&self) -> wgpu::TextureFormat {
         self.config.format
     }
@@ -340,11 +359,11 @@ impl Overlay {
         if !self.signals.configured.load(Ordering::Acquire) {
             return None;
         }
-        // a configure of 0 means "your choice": the size we asked for
-        let pick = |given: u32| if given == 0 { self.place.size.max(1) } else { given };
-        let size = (
-            pick(self.signals.width.load(Ordering::Acquire)),
-            pick(self.signals.height.load(Ordering::Acquire)),
+        let scale = self.scale();
+        let size = buffer_size(
+            (self.signals.width.load(Ordering::Acquire), self.signals.height.load(Ordering::Acquire)),
+            self.place.size,
+            scale,
         );
         let surface = self.surface.as_ref()?;
         if size != self.applied {
@@ -352,9 +371,20 @@ impl Overlay {
             self.config.height = size.1;
             surface.configure(device, &self.config);
             self.applied = size;
+            self.resized = true;
         }
         match surface.get_current_texture() {
-            Ok(frame) => Some((frame, size.0, size.1)),
+            Ok(frame) => {
+                // only now, with a frame of the new size in hand: a scale
+                // that met an old-size buffer at a commit would be an error
+                if scale != self.scale_sent
+                    && let Some(layer) = &self.layer
+                {
+                    layer.wl_surface().set_buffer_scale(scale as i32);
+                    self.scale_sent = scale;
+                }
+                Some((frame, size.0, size.1))
+            }
             Err(_) => {
                 surface.configure(device, &self.config);
                 None
@@ -400,6 +430,14 @@ pub(crate) fn look_of(backing: &str, strength: f32) -> (f32, f32) {
     }
 }
 
+/// The float's buffer in pixels: the size the compositor configured (0 means
+/// "your choice", the size we asked for), times the output's buffer scale.
+fn buffer_size(configured: (u32, u32), asked: u32, scale: u32) -> (u32, u32) {
+    let pick = |given: u32| if given == 0 { asked.max(1) } else { given };
+    let scale = scale.max(1);
+    (pick(configured.0) * scale, pick(configured.1) * scale)
+}
+
 fn apply_place(layer: &LayerSurface, place: Place) {
     let (top, right, bottom, left) = place.margins();
     layer.set_anchor(place.anchor());
@@ -420,7 +458,10 @@ impl Dispatch<wl_callback::WlCallback, Wake> for Wire {
 }
 
 impl CompositorHandler for Wire {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, factor: i32) {
+        self.signals.scale.store(factor.max(1) as u32, Ordering::Release);
+        (self.wake)();
+    }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
@@ -489,6 +530,16 @@ mod tests {
         assert_eq!(float_format(&[F::Rgb10a2Unorm, F::Rgba8Unorm], none), F::Rgba8Unorm);
         // nothing eight-bit offered: what the window would take
         assert_eq!(float_format(&[F::Rgb10a2Unorm], none), F::Rgb10a2Unorm);
+    }
+
+    #[test]
+    fn the_buffer_is_the_configured_size_times_the_output_scale() {
+        assert_eq!(buffer_size((280, 280), 280, 1), (280, 280));
+        assert_eq!(buffer_size((280, 280), 280, 2), (560, 560));
+        // a configure of 0 is "your choice"
+        assert_eq!(buffer_size((0, 0), 280, 2), (560, 560));
+        // a scale never told reads as 1, never as a zero-sized buffer
+        assert_eq!(buffer_size((280, 200), 280, 0), (280, 200));
     }
 
     #[test]
