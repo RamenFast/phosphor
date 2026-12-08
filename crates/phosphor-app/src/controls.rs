@@ -41,8 +41,10 @@ const GLYPH: f32 = 16.0;
 const LAMP: f32 = 6.0;
 const CHIP_PAD: f32 = 6.0;
 /// The mode chip's width, and the source chip's range: it takes what
-/// the strip has left between these (size classes are item 27).
-const MODE_WIDTH: f32 = 168.0;
+/// the strip has left between these (size classes are item 27). The
+/// mode chip holds its longest name whole (`Ring · oscillogram`; at
+/// 168 the default mode read `Ring · oscil…`, seen on the stage).
+const MODE_WIDTH: f32 = 224.0;
 const SOURCE_WIDTH: std::ops::RangeInclusive<f32> = 120.0..=220.0;
 
 /// Label style (design 3.3): mono 11, caps, +0.6 px letter spacing.
@@ -551,7 +553,7 @@ pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
     left.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
     if lamp_toggle(&mut left, palette, model.beam,
                    label_job("Live", Color32::PLACEHOLDER), model.capture_on,
-                   "Toggle audio capture (Space). Off = zero CPU.").clicked() {
+                   "Scope live audio; a loaded track pauses. Off = zero CPU.").clicked() {
         events.push(StripEvent::Live);
     }
     left.add_space(GROUP_GAP - ITEM_GAP);

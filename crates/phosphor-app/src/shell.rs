@@ -382,6 +382,8 @@ enum RendererChoice {
 pub(crate) enum UiAction {
     CaptureOn,
     CaptureOff,
+    /// The strip's LIVE lamp: scope the live signal, whatever is loaded.
+    ScopeLive,
     TargetPicked(String),
     /// fold several app streams into one beam (issue #6 — the light
     /// streams panel; the engine has been ready since wave 2)
@@ -1092,6 +1094,25 @@ impl Shell {
                     // replaces the loop, no explicit stop (v3 law)
                     self.exit_compose(false);
                     self.start_capture_from_settings();
+                }
+                UiAction::ScopeLive => {
+                    // The LIVE lamp means the live signal. With a
+                    // track loaded it pauses the track and scopes the
+                    // saved target, the way a source pick does; play
+                    // on the rail takes the beam back. Space keeps
+                    // the v3 play/pause law (CaptureOn above). Before
+                    // this the lamp ran CaptureOn, so with a track
+                    // loaded a click on LIVE played the track and the
+                    // lamp stayed dark (seen on the stage).
+                    if self.engine.is_playing_file() && !self.player.paused
+                    {
+                        self.engine.set_playback_paused(true);
+                        self.player.paused = true;
+                        self.set_mpris_status("Paused");
+                    }
+                    self.exit_compose(false);
+                    self.start_capture_from_settings();
+                    self.wake_render_loop();
                 }
                 UiAction::CaptureOff => {
                     self.engine.stop_capture();

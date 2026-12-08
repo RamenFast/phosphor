@@ -160,7 +160,7 @@ impl Shell {
                 StripEvent::Live => self.actions.push(if self.capture_on {
                     UiAction::CaptureOff
                 } else {
-                    UiAction::CaptureOn
+                    UiAction::ScopeLive
                 }),
                 StripEvent::Target(id) => {
                     self.settings.target_id = Some(id.clone());
