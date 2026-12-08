@@ -150,6 +150,8 @@ pub(crate) struct KitStatus {
 pub(crate) struct WindowStatus {
     pub mini: bool,
     pub fullscreen: bool,
+    /// Sway's border is off (the mini, on Sway): the mini's frame is its own
+    pub sway_border_off: bool,
 }
 
 #[derive(Clone, Default, serde::Serialize)]

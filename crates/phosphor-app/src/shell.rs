@@ -187,6 +187,13 @@ fn geom_log_t0() -> Instant {
     *T0.get_or_init(Instant::now)
 }
 
+/// After a move or a resize of the mini its frame stays at rest this long,
+/// then fades.
+const MINI_SET_GLOW: Duration = Duration::from_millis(400);
+/// A hold whose end never reached us (the pointer came to rest outside the
+/// mini) lets the frame go after this long.
+const MINI_HELD_AT_MOST: Duration = Duration::from_secs(10);
+
 macro_rules! geom_log {
     ($($arg:tt)*) => {
         if geom_log_enabled() {
@@ -649,6 +656,16 @@ pub struct Shell {
     /// a WM move/resize drag of the mini is live — while set, defer the
     /// square-enforcing request_inner_size so it can't fight the drag
     mini_drag_active: bool,
+    /// Sway's border on the mini, taken off while it is the mini (started
+    /// on the first visit; None away from Sway)
+    sway_border: Option<crate::sway_border::SwayBorder>,
+    /// the mini's frame is lit until then and fades after (entering the
+    /// mini, the end of a move or a resize)
+    mini_lit_until: Option<Instant>,
+    /// a move or a resize of the mini began then. Sway takes the pointer
+    /// away for the length of it (a leave at its start) and gives it back
+    /// at its end (an enter), so the frame stays full until that enter
+    mini_held: Option<Instant>,
     /// set when set_mini_mode enters mini; a 400 ms grace during which
     /// the Resized burst we caused ourselves must NOT be read as a
     /// user corner-drag skew (would schedule a spurious re-square)
@@ -862,6 +879,9 @@ impl Shell {
             mini_gesture: None,
             workarea_cache: None,
             mini_drag_active: false,
+            sway_border: None,
+            mini_lit_until: None,
+            mini_held: None,
             mini_entering: None,
             last_external_signature: None,
             last_external_transport_bus: None,
@@ -1991,6 +2011,8 @@ impl Shell {
             window: crate::control::WindowStatus {
                 mini: self.is_mini,
                 fullscreen: self.is_fullscreen,
+                sway_border_off: self.sway_border.as_ref()
+                    .is_some_and(crate::sway_border::SwayBorder::hidden),
             },
             vacuum: crate::control::VacuumStatus {
                 file: self.settings.vacuum_enabled,
@@ -2135,6 +2157,14 @@ impl Shell {
 
     /// v3 set_mini_mode: square, undecorated, kept above; leaving
     /// restores geometry + decorations (§6.3).
+    /// A move or a resize of the mini is over: its frame rests a moment,
+    /// then fades.
+    fn end_mini_hold(&mut self) {
+        if self.mini_held.take().is_some() {
+            self.mini_lit_until = Some(Instant::now() + MINI_SET_GLOW);
+        }
+    }
+
     fn set_mini_mode(&mut self, enable: bool, graphics: &mut Graphics) {
         if enable == self.is_mini {
             return;
@@ -2168,6 +2198,15 @@ impl Shell {
             // read as ours, not a user corner-drag skew.
             self.mini_entering = Some(Instant::now());
             window.set_decorations(false);
+            // the frame Sway draws comes off; the mini lights its own for a
+            // moment so the new square can be seen and lined up
+            if self.sway_border.is_none() {
+                self.sway_border = crate::sway_border::SwayBorder::start();
+            }
+            if let Some(border) = &self.sway_border {
+                border.hide();
+            }
+            self.mini_lit_until = Some(Instant::now() + crate::on_picture::FRAME_FIRST);
             if let (Some(x), Some(y)) =
                 (self.settings.mini_x, self.settings.mini_y)
             {
@@ -2214,6 +2253,11 @@ impl Shell {
             self.mini_resquare = None;
             self.mini_resize_axis = None;
             self.mini_drag_active = false;
+            self.mini_lit_until = None;
+            self.mini_held = None;
+            if let Some(border) = &self.sway_border {
+                border.restore();
+            }
             window.set_decorations(true);
             let restored = self.normal_geometry.take()
                 // started life in mini (start_in_mini/crash): no
@@ -2435,6 +2479,7 @@ impl Shell {
                 }
                 // defer the square-enforcing re-square until it ends
                 self.mini_drag_active = true;
+                self.mini_held = Some(Instant::now());
                 let scale = graphics.egui_ctx.pixels_per_point();
                 let (x, y) = self.cursor_position;
                 graphics.egui_state.egui_input_mut().events.push(
@@ -4062,22 +4107,37 @@ impl Shell {
                     ui.ctx().animate_bool_with_time(
                         egui::Id::new("resting-beam"), false, 0.2);
                 }
-                // the mini at rest is the beam and nothing else. Its edge
-                // shows while the pointer is inside it: the square is
-                // undecorated, and on glass it has no edge of its own to
-                // grab or size by (Ben, of the dotted edge this replaces:
-                // "so you can see where the borders are")
+                // the mini at rest is the beam and nothing else. Its frame
+                // (the float's, 2 px of the picture's ink) is lit while it
+                // is new, held for a move or a resize, a faint glow under
+                // the pointer, and fades once it is set: Sway's own border
+                // is off while it is the mini (Ben, 2026-12-08: "after I've
+                // set it in place it's kinda ugly/unnecessary"; of the
+                // dotted edge before: "so you can see where the borders
+                // are")
                 if self.is_mini {
                     let hover = ui.ctx().animate_bool_with_time(
                         egui::Id::new("mini-edge"),
                         ui.ctx().input(|input| input.pointer.has_pointer()),
                         0.12);
-                    if hover > 0.0 {
-                        ui.painter().rect_stroke(
-                            ui.ctx().content_rect().shrink(0.5), 0.0,
-                            egui::Stroke::new(
-                                1.0, crate::on_picture::edge(hover)),
-                            egui::StrokeKind::Middle);
+                    let now = Instant::now();
+                    let lit = crate::on_picture::afterglow(self.mini_lit_until, now);
+                    let held = self.mini_held
+                        .is_some_and(|since| now.duration_since(since) < MINI_HELD_AT_MOST);
+                    let light = if held {
+                        1.0
+                    } else {
+                        lit.max(hover * crate::on_picture::MINI_GLOW)
+                    };
+                    if light > 0.0 {
+                        crate::on_picture::place_frame(
+                            ui.painter(), ui.ctx().content_rect(),
+                            &crate::on_picture::PlaceFrame {
+                                light, side: None, hint: false,
+                            });
+                    }
+                    if lit > 0.0 || held {
+                        ui.ctx().request_repaint();
                     }
                 }
                 // stats: on the picture's scrim at the top of the scope,
@@ -4529,6 +4589,12 @@ impl ApplicationHandler<()> for Shell {
                     self.mini_settle = Some(
                         Instant::now() + Duration::from_millis(180));
                 }
+                self.end_mini_hold();
+            }
+            WindowEvent::CursorEntered { .. } if self.is_mini => {
+                // the pointer is back: a move or a resize Sway was running
+                // is over (Sway sends this enter when its grab ends)
+                self.end_mini_hold();
             }
             WindowEvent::CursorLeft { .. } if self.is_mini => {
                 // pointer left the window: any WM drag is over, and the

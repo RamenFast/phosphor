@@ -182,6 +182,10 @@ Phosphor — it plays at *your* detail rate, "trace by you" fading in.
   Align and size presets. M in fullscreen goes straight to the
   mini. On X11 the mini stays above other windows; a native
   Wayland window cannot ask for that, which is what the float is for.
+  Its frame (4.11) is its own, like the float's: lit for a moment when
+  it opens and while it is dragged or sized, a faint glow under the
+  pointer, gone once it is set. On Sway the mini takes Sway's border
+  off while it is the mini and gives it back when it leaves.
 - **P** — float (4.8): the scope alone on an overlay layer, above
   everything, a fullscreen game included. It takes no clicks and no
   focus, so the game under it keeps every key. P again (or the pin

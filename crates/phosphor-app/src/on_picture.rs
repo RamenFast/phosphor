@@ -17,8 +17,6 @@ const SCRIM: f32 = 166.0;
 const EDGE: f32 = 8.0;
 /// Under this width the art is left out and `All` shows three rows.
 const NARROW: f32 = 240.0;
-/// The hover edge's share of the ink: blossom dark's `line_strong` (82/255).
-const EDGE_INK: f32 = 0.32;
 
 /// The quieter on-picture ink (`on_scrim_2`), for a line of status laid
 /// on the picture by the shell itself ("no signal").
@@ -37,12 +35,6 @@ fn ink(share: f32, opacity: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(INK, INK, INK, alpha)
 }
 
-/// The mini's edge while the pointer is inside it. It lies on the picture,
-/// so it is the picture's ink and not a palette line: basalt's lines are
-/// black and paper's are dark, and neither shows on a black scope.
-pub(crate) fn edge(opacity: f32) -> Color32 {
-    ink(EDGE_INK, opacity)
-}
 
 fn scrim(opacity: f32) -> Color32 {
     Color32::from_black_alpha((SCRIM * opacity.clamp(0.0, 1.0)).round() as u8)
@@ -377,6 +369,29 @@ pub(crate) struct PlaceFrame {
 }
 
 const PLACE_HINT: &str = "drag · wheel to size · Esc";
+
+/// The frame shows this long after the float or the mini first goes up.
+pub(crate) const FRAME_FIRST: std::time::Duration = std::time::Duration::from_millis(1200);
+/// The frame's light at rest, while it is shown and not touched.
+pub(crate) const FRAME_REST: f32 = 0.6;
+const FRAME_FADE_SECONDS: f32 = 0.45;
+/// The mini's frame under the pointer once it is set: a faint glow (Ben,
+/// 2026-12-08: "Maybe a faint glow on mouse hover would be nice too"); as
+/// faint as the 1 px edge it replaces, in the frame's 2 px.
+pub(crate) const MINI_GLOW: f32 = 0.35;
+
+/// The frame's light after it was lit until `until`: at rest until then,
+/// fading out over 0.45 s after; 0 when it was never lit.
+pub(crate) fn afterglow(until: Option<std::time::Instant>, now: std::time::Instant) -> f32 {
+    match until {
+        Some(until) if now < until => FRAME_REST,
+        Some(until) => {
+            let faded = now.duration_since(until).as_secs_f32() / FRAME_FADE_SECONDS;
+            (FRAME_REST * (1.0 - faded)).max(0.0)
+        }
+        None => 0.0,
+    }
+}
 
 /// 2 px of the picture's ink inside the square's edge, a plate with the
 /// side at the bottom right while it is sized, the hint at the top while

@@ -611,6 +611,7 @@ fn schema_document() -> Value {
         "window": strict_object(json!({
             "mini": {"type": "boolean"},
             "fullscreen": {"type": "boolean"},
+            "sway_border_off": {"type": "boolean", "description": "Sway's border is off while the window is the mini; the mini draws its own frame"},
         })),
         "vacuum": strict_object(json!({
             "file": {"type": "boolean"},

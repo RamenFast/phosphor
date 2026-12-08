@@ -213,9 +213,8 @@ const EDGE_REACH: f64 = 6.0;
 const WHEEL_STEP: f64 = 20.0;
 /// Keys that end placing: Esc, Enter, keypad Enter (evdev codes).
 const DONE_KEYS: [u32; 3] = [1, 28, 96];
-/// The frame shows this long after the float first goes up, then fades.
-const FRAME_FIRST: Duration = Duration::from_millis(1200);
-const FRAME_FADE_SECONDS: f32 = 0.45;
+// The frame shows FRAME_FIRST after the float first goes up, then fades.
+use crate::on_picture::{afterglow, FRAME_FIRST, FRAME_REST};
 /// The side stays written on the frame this long after the last resize.
 const SIZE_SHOWN: Duration = Duration::from_millis(900);
 
@@ -814,17 +813,10 @@ impl Overlay {
             } else if self.signals.hover.load(Ordering::Acquire) {
                 0.85
             } else {
-                0.6
+                FRAME_REST
             };
         }
-        match self.lit_until {
-            Some(until) if now < until => 0.6,
-            Some(until) => {
-                let faded = now.duration_since(until).as_secs_f32() / FRAME_FADE_SECONDS;
-                (0.6 * (1.0 - faded)).max(0.0)
-            }
-            None => 0.0,
-        }
+        afterglow(self.lit_until, now)
     }
 
     /// The float's side while the hand is sizing it, and a moment after.

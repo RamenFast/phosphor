@@ -207,3 +207,13 @@ Greenhouse module `35-phosphor`. Both are proven on a stage first.
   so its part is compositor work; the float has no frame of its own and would paint one.
 - **Glass on `Rgb10a2Unorm` is still not compared with an 8-bit surface.** It moves to the HDR trial, which has to choose the main window's surface
   format anyway: the desk's monitor reports HDR10 (PQ, BT.2020, about 400 nits) and the compositor runs it in SDR today.
+
+## Part H: the mini's frame (2026-12-08, after 4.10.0)
+
+- **Item 7 is built, and not in the compositor.** Part F leaned on a compositor exemption; on a second read the mini knows
+  more than the compositor does: when it becomes the mini, when it leaves, when its own drag or resize starts. So the mini
+  asks Sway over its IPC socket for `[con_id=N] border none` while it is the mini and gives back the border it wore when it
+  leaves (`sway_border.rs`, one worker thread, nothing asked away from Sway), and it draws the float's frame
+  (`on_picture::place_frame`): 0.6 for 1.2 s on entering, full while a move or a resize it started is running, 0.35 under
+  the pointer, fading over 0.45 s. No login, no fork change. The force-SSD rule (68ff16f2) stays for every other window.
+- Known gap: a move Sway starts by itself (Super+drag) never reaches the mini, so it gets only the hover glow.

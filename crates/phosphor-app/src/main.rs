@@ -44,6 +44,7 @@ mod rail;
 mod render;
 mod shell;
 mod signals;
+mod sway_border;
 mod theme;
 
 /// Promised-return commands: (name, per-name fix hint). Each prints

@@ -632,3 +632,22 @@ layers gone; O with the float off → floated and placing; O from cold → launc
 
 Installed: `dpkg -i` 13:37:11; `/usr/bin/phosphor` sha256 b3e9ffc1… == the smoked binary. No Phosphor of Ben's was running.
 Not seen: Ben's desk, a game holding the pointer, XWayland, scale 2.
+
+## The mini's frame (2026-12-08 13:47-13:53 PST)
+
+Ben, 12-08 12:59: 「Is it possible to make the border intelligent? That 2px boarder helps with making sure it's lined up correctly, but after
+I've set it in place it's kinda ugly/unnecessary, so an auto hide would be nice for that. Maybe a faint glow on mouse hover would be nice too.」
+and 「Definitely want the mini player to have that intelligent border behavior」.
+
+Seen on the stage (worktree build, headless SwayFX with his Phosphor rule `floating enable, border pixel 2`, a paused silent track):
+- M → Sway's tree: `border none` (was `pixel` 2), the content stayed put (rect 300,200 → 302,202, 314x314); probe
+  `window.sway_border_off: true`. M again → `pixel` 2 back, `false`. M twice 150 ms apart → `pixel` 2, `false`. Three round trips.
+- The frame, measured on the 2 px inside the mini's edge (max grey of 255) and looked at in one strip: 136 half a second after
+  entering; 0 at 2.5 s with the pointer away; 226 held 0.7 s into a move the mini started (it moved 80,40); 108 200 ms after the
+  release; 80 with the pointer resting on it (the glow); 0 away. No second border anywhere.
+- A start straight into the mini (`--mini`): the view maps reading `none`, its rule gives it `pixel` 2 a moment later (13:51, polled
+  every 100 ms), and the first build looked once, saw `none` and let it be. The worker now watches for 2 s and takes the border off
+  whenever it has one: after the fix the tree read `none` 0.3 s after launch, `sway_border_off: true`.
+- Quit while the mini: no core (phosphor dumps 31 → 31 over four quits).
+
+Not seen: XWayland (the mini finds itself in the tree by pid, and an X11 window's pid there is Xwayland's word for it), Ben's desk, a Super+drag move (Sway's own; the mini gets no word of it).
