@@ -126,6 +126,22 @@ fn recall_pick(
     })
 }
 
+/// A compositor that remembers floating geometry per app (ours does:
+/// swayfx-nexus `floating-memory.tsv`) hands a relaunch the LAST
+/// window's size. Quit from the mini, and the full window came back as
+/// a mini-sized square with its chrome crammed in. The full window
+/// never wants exactly the mini's square unless it was saved that way,
+/// so: within the launch burst, a square of `mini_size` that is not
+/// the saved window size gets one request for the saved size.
+fn launch_size_fix(got: (u32, u32), mini_size: i64, wanted: (u32, u32),
+                   since_launch: Option<Duration>) -> Option<(u32, u32)> {
+    let fresh = since_launch
+        .is_some_and(|since| since < Duration::from_millis(1500));
+    let mini = mini_size.clamp(140, 1000) as u32;
+    (fresh && got.0 == got.1 && got.0 == mini && got != wanted)
+        .then_some(wanted)
+}
+
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -491,6 +507,9 @@ pub struct Shell {
     pub(crate) scope_rect: egui::Rect,
     pub(crate) actions: Vec<UiAction>,
     pub(crate) target_cache: Vec<phosphor_audio::CaptureTarget>,
+    /// when the first window was made; armed for one launch-size
+    /// correction (see `launch_size_fix`), then cleared
+    launch_at: Option<Instant>,
     pub(crate) settings_panel_open: bool,
     /// the in-app Manual window (book icon, left of the gear)
     pub(crate) manual_open: bool,
@@ -743,6 +762,7 @@ impl Shell {
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
             actions: Vec::new(),
             target_cache: Vec::new(),
+            launch_at: None,
             settings_panel_open: false,
             manual_open: false,
             mix_panel_open: false,
@@ -868,6 +888,7 @@ impl Shell {
             event_loop.create_window(attributes).expect("window"));
         geom_log!("launch: created at outer {:?} inner {:?}",
                   window.outer_position().ok(), window.inner_size());
+        self.launch_at = Some(Instant::now());
         self.caps = crate::caps::Caps::detect(&window);
         geom_log!("launch: {:?}", self.caps);
         // the launch restore obeys the convergence law too: a one-shot
@@ -3347,9 +3368,21 @@ impl Shell {
                 .fold(0.0f32, |peak, s| peak.max(s.abs()));
             self.update_auto_gain(peak);
             let is_quiet = peak < QUIET_PEAK_THRESHOLD;
+            let was_asleep =
+                self.quiet_frame_count > QUIET_FRAMES_BEFORE_SLEEP;
             self.quiet_frame_count =
                 if is_quiet { self.quiet_frame_count + 1 } else { 0 };
-            self.quiet_frame_count <= QUIET_FRAMES_BEFORE_SLEEP
+            let asleep =
+                self.quiet_frame_count > QUIET_FRAMES_BEFORE_SLEEP;
+            // falling asleep and waking both change what is written on
+            // the picture ("no signal", the resting dot): repaint the
+            // chrome at that moment. Without this the mini kept an
+            // unlabeled dark scope until the pointer came by (seen on
+            // the stage: no line after 25 s, there once hovered).
+            if asleep != was_asleep {
+                self.chrome_dirty = true;
+            }
+            !asleep
         } else if self.fade_out_frames_remaining > 0 {
             // capture off: fade the glow, then truly stop (zero CPU)
             self.fade_out_frames_remaining -= 1;
@@ -3824,14 +3857,9 @@ impl Shell {
                             .find(|t| t.combo_id() == id)
                             .map(|t| t.label.clone())
                     });
-                    let anchor = egui::pos2(
-                        scope_rect_out.center().x,
-                        scope_rect_out.max.y - 18.0);
-                    ui.painter().text(
-                        anchor, egui::Align2::CENTER_BOTTOM,
-                        format!("no signal · {label}"),
-                        egui::FontId::monospace(12.0),
-                        crate::on_picture::quiet_ink());
+                    crate::on_picture::quiet_line(
+                        ui.painter(), scope_rect_out,
+                        &format!("no signal · {label}"));
                     // the resting beam: a real CRT never shows
                     // nothing — with no deflection the electron beam
                     // sits at dead center as a small dot. Painted
@@ -4193,7 +4221,26 @@ impl ApplicationHandler<()> for Shell {
                     // position: no transients, no maximized dims.
                     let maximized = self.graphics.as_ref()
                         .is_some_and(|g| g.window.is_maximized());
-                    if !maximized && size.width >= 320
+                    let wanted = (
+                        self.settings.window_width.max(320) as u32,
+                        self.settings.window_height.max(240) as u32);
+                    let back = if maximized { None } else {
+                        launch_size_fix(
+                            (size.width, size.height),
+                            self.settings.mini_size, wanted,
+                            self.launch_at.map(|at| at.elapsed()))
+                    };
+                    if let Some((width, height)) = back {
+                        // one shot: whatever comes next is the user's
+                        self.launch_at = None;
+                        geom_log!("launch: handed the mini's {}x{}, \
+                                   asking for {width}x{height}",
+                                  size.width, size.height);
+                        if let Some(graphics) = self.graphics.as_mut() {
+                            graphics.request_size(
+                                winit::dpi::PhysicalSize::new(width, height));
+                        }
+                    } else if !maximized && size.width >= 320
                         && size.height >= 240
                     {
                         self.settings.window_width = size.width as i64;
@@ -5032,5 +5079,26 @@ mod tests {
             select_surface_format(&formats, wgpu::Features::empty()),
             Bgra8UnormSrgb
         );
+    }
+
+    #[test]
+    fn launch_size_fix_only_undoes_the_minis_square_at_launch() {
+        use super::launch_size_fix;
+        use std::time::Duration;
+        let soon = Some(Duration::from_millis(33));
+        let wanted = (1096, 696);
+        // the case seen: mini 314 handed to the full window
+        assert_eq!(launch_size_fix((314, 314), 314, wanted, soon),
+                   Some(wanted));
+        // the saved size itself, a tiled rectangle, another square
+        assert_eq!(launch_size_fix((1096, 696), 314, wanted, soon), None);
+        assert_eq!(launch_size_fix((1278, 1400), 314, wanted, soon), None);
+        assert_eq!(launch_size_fix((400, 400), 314, wanted, soon), None);
+        // a full window saved AS that square stays
+        assert_eq!(launch_size_fix((500, 500), 500, (500, 500), soon), None);
+        // later, or never armed: the user's own resize
+        assert_eq!(launch_size_fix((314, 314), 314, wanted,
+                                   Some(Duration::from_secs(5))), None);
+        assert_eq!(launch_size_fix((314, 314), 314, wanted, None), None);
     }
 }

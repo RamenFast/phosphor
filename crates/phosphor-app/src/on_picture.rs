@@ -51,6 +51,30 @@ fn scrim(opacity: f32) -> Color32 {
 /// The artist out of the player's subtitle. The subtitle is built for the
 /// full window's card (`artist — album  ·  via player`, or a bare
 /// `via player`); the line on the picture names the artist alone.
+/// The quiet line ("no signal · <source>") along the bottom of the
+/// picture: one row, centred, elided with `…` so a long source name
+/// never runs off a small picture (the mini cut it at both edges).
+pub(crate) fn quiet_line(painter: &Painter, area: Rect, text: &str) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: FontId::monospace(12.0),
+            color: quiet_ink(),
+            ..Default::default()
+        });
+    job.wrap = egui::text::TextWrapping {
+        max_width: (area.width() - 2.0 * EDGE).max(0.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos2(area.center().x - galley.size().x / 2.0,
+             area.max.y - 18.0 - galley.size().y),
+        galley, Color32::PLACEHOLDER);
+}
+
 pub(crate) fn artist_of(subtitle: &str) -> Option<&str> {
     let head = subtitle.split("  ·  ").next().unwrap_or("");
     if head.starts_with("via ") {
