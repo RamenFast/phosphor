@@ -119,10 +119,8 @@ impl Shell {
             }
             if self.settings.show_pin_button
                 && self.bevel_toggle(ui, icon::PUSH_PIN,
-                                     self.settings.pinned
-                                         && self.caps.can_stack,
-                                     self.caps.pin_refusal().unwrap_or(
-                                         "Pin above other windows (P)"))
+                                     self.pin_is_on(),
+                                     self.caps.pin().hint())
             {
                 self.actions.push(UiAction::PinToggle);
             }
@@ -2019,12 +2017,13 @@ impl Shell {
                 self.request_menu_close(ui);
             }
             if !compact {
-                let refusal = self.caps.pin_refusal();
-                let mut pinned = self.settings.pinned && refusal.is_none();
-                if ui.add_enabled(refusal.is_none(),
-                        egui::Checkbox::new(&mut pinned, "Pin above  (P)"))
-                    .on_hover_text("Keeps Phosphor over every other window")
-                    .on_disabled_hover_text(refusal.unwrap_or_default())
+                let pin = self.caps.pin();
+                let live = !matches!(pin, crate::caps::Pin::Refused(_));
+                let mut pinned = self.pin_is_on();
+                if ui.add_enabled(live,
+                        egui::Checkbox::new(&mut pinned, pin.label()))
+                    .on_hover_text(pin.hint())
+                    .on_disabled_hover_text(pin.hint())
                     .clicked() {
                     self.actions.push(UiAction::PinToggle);
                     self.request_menu_close(ui);

@@ -69,15 +69,44 @@ impl Caps {
         Caps::decide(backend, layer_shell_offered)
     }
 
-    /// Why "pin above" cannot work here, for the control that would offer it.
-    /// `None` means it works.
-    pub(crate) const fn pin_refusal(&self) -> Option<&'static str> {
+    /// What the pin control (the button, the menu row, P) does here.
+    pub(crate) const fn pin(&self) -> Pin {
         if self.can_stack {
-            None
+            Pin::Stack
         } else if self.has_layer_shell {
-            Some("On Wayland a window cannot raise itself. Float mode will do this here.")
+            Pin::Float
         } else {
-            Some("This compositor decides window stacking. An app cannot pin itself here.")
+            Pin::Refused("This compositor decides window stacking. An app cannot pin itself here.")
+        }
+    }
+}
+
+/// The one control that keeps Phosphor above other windows, by session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pin {
+    /// the window manager stacks the window itself (X11)
+    Stack,
+    /// a Wayland window cannot raise itself: the float sits above instead
+    Float,
+    /// neither: the control is shown disabled, with this reason
+    Refused(&'static str),
+}
+
+impl Pin {
+    /// The control's label, with its key.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Pin::Float => "Float over games  (P)",
+            Pin::Stack | Pin::Refused(_) => "Pin above  (P)",
+        }
+    }
+
+    /// The hover line: what it does, or why it cannot.
+    pub(crate) const fn hint(self) -> &'static str {
+        match self {
+            Pin::Stack => "Keeps Phosphor over every other window",
+            Pin::Float => "The scope alone, above a fullscreen game. Clicks pass through it.",
+            Pin::Refused(why) => why,
         }
     }
 }
@@ -123,7 +152,7 @@ mod tests {
         assert!(caps.can_position && caps.can_stack && caps.can_focus);
         assert!(caps.has_workarea);
         assert!(!caps.has_layer_shell, "layer-shell is a Wayland protocol");
-        assert_eq!(caps.pin_refusal(), None);
+        assert_eq!(caps.pin(), Pin::Stack);
     }
 
     #[test]
@@ -131,14 +160,17 @@ mod tests {
         let caps = Caps::decide(Backend::Wayland, false);
         assert!(!caps.can_position && !caps.can_stack && !caps.can_focus);
         assert!(!caps.has_workarea && !caps.has_layer_shell);
-        assert!(caps.pin_refusal().is_some());
+        assert!(matches!(caps.pin(), Pin::Refused(why) if !why.is_empty()));
+        assert_eq!(caps.pin().hint(), "This compositor decides window stacking. An app cannot pin itself here.");
     }
 
     #[test]
     fn wayland_with_layer_shell_points_at_float() {
         let caps = Caps::decide(Backend::Wayland, true);
         assert!(caps.has_layer_shell && !caps.can_stack);
-        assert!(caps.pin_refusal().is_some_and(|why| why.contains("Float")));
+        // the control is live there and says what it will really do
+        assert_eq!(caps.pin(), Pin::Float);
+        assert!(caps.pin().label().starts_with("Float"));
     }
 
     // Checked at compile time: with no window, nothing is promised.

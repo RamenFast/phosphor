@@ -1324,21 +1324,23 @@ impl Shell {
                     }
                 }
                 UiAction::PinToggle => {
-                    if self.caps.has_layer_shell {
-                        // a Wayland window cannot raise itself; the float
-                        // is the thing that really sits above a game
-                        let on = self.float.is_none();
-                        match self.set_float(on, graphics) {
-                            Ok(true) => self.toast_now(
-                                "Floating over games. P brings it back."),
-                            Ok(false) => self.toast_now("Float off."),
-                            Err(why) => self.toast_now(why),
+                    use crate::caps::Pin;
+                    match self.caps.pin() {
+                        Pin::Float => {
+                            let on = self.float.is_none();
+                            match self.set_float(on, graphics) {
+                                // short: the window's own placard already
+                                // says how to bring it back
+                                Ok(true) => self.toast_now("Floating over games."),
+                                Ok(false) => self.toast_now("Float off."),
+                                Err(why) => self.toast_now(why),
+                            }
                         }
-                    } else if let Some(why) = self.caps.pin_refusal() {
-                        self.toast_now(why);
-                    } else {
-                        self.settings.pinned = !self.settings.pinned;
-                        self.apply_window_level(graphics);
+                        Pin::Refused(why) => self.toast_now(why),
+                        Pin::Stack => {
+                            self.settings.pinned = !self.settings.pinned;
+                            self.apply_window_level(graphics);
+                        }
                     }
                 }
                 UiAction::FullscreenToggle => {
@@ -2986,6 +2988,16 @@ impl Shell {
 
     /// The float's cadence: the user's cap, else the monitor's refresh,
     /// else 60. Never uncapped: every float frame is taken from a game.
+    /// Whether the pin control shows as on: the float where the float is
+    /// the pin, the saved window level where the WM stacks.
+    pub(crate) fn pin_is_on(&self) -> bool {
+        match self.caps.pin() {
+            crate::caps::Pin::Stack => self.settings.pinned,
+            crate::caps::Pin::Float => self.float.is_some(),
+            crate::caps::Pin::Refused(_) => false,
+        }
+    }
+
     fn float_hz(&self) -> f64 {
         let own = self.float.as_ref().and_then(|float| float.refresh_hz());
         float_cadence(self.settings.max_fps, own, self.monitor_hz)
