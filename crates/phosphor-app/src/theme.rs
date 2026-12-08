@@ -45,8 +45,12 @@ pub struct Palette {
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
+/// A hairline token, written the way it reads: a colour and how much
+/// of it (straight alpha). Until 4.8.0 this called
+/// `from_rgba_premultiplied` with straight values, so every light
+/// hairline on a dark room was additive and came out near white.
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
-    Color32::from_rgba_premultiplied(r, g, b, a)
+    Color32::from_rgba_unmultiplied_const(r, g, b, a)
 }
 
 /// Menu order. Blossom Dark is THE default (wired in settings since
@@ -131,8 +135,10 @@ pub const PALETTES: [Palette; 12] = [
         plane: rgb(0x17, 0x17, 0x19), surface: rgb(0x22, 0x22, 0x25),
         surface_2: rgb(0x1a, 0x1a, 0x1d),
         ink: rgb(0xdb, 0xd7, 0xce), ink_2: rgb(0x9a, 0x96, 0x8e),
-        muted: rgb(0x66, 0x63, 0x5d),
-        line: rgba(0, 0, 0, 110), line_strong: rgba(0, 0, 0, 150),
+        muted: rgb(0x70, 0x6d, 0x67),
+        // lines from the room's own ink: black lines on a near-black
+        // panel were no frame at all
+        line: rgba(219, 215, 206, 36), line_strong: rgba(219, 215, 206, 77),
         accent: rgb(0x9c, 0xb4, 0xc9), on_accent: rgb(0x10, 0x12, 0x15),
         // real stonemasonry: high catch-light, deep shadow, cool basalt
         stone: rgb(0x2c, 0x2c, 0x30), stone_hi: rgb(0x4a, 0x4a, 0x50),
@@ -318,7 +324,8 @@ impl Palette {
         widgets.hovered.weak_bg_fill =
             lerp(self.surface_2, self.accent, 0.14);
         widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, lerp(self.line_strong, self.accent, 0.5));
+            egui::Stroke::new(1.0, lerp(
+                self.surface.blend(self.line_strong), self.accent, 0.5));
         widgets.hovered.fg_stroke = egui::Stroke::new(1.0, self.ink);
         widgets.hovered.expansion = 1.0;
 
@@ -448,12 +455,17 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
                       mix(a.b(), b.b()))
 }
 
-/// Lerp including the (premultiplied) alpha channel — for the hairline
-/// `line`/`line_strong` tokens, which carry a low opacity.
+/// Lerp including the alpha channel — for the hairline `line` /
+/// `line_strong` tokens, which carry a low opacity. Mixed as straight
+/// colour and straight alpha, the way the tokens are written.
 fn lerp_rgba(a: Color32, b: Color32, t: f32) -> Color32 {
-    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
-    Color32::from_rgba_premultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()),
-                                     mix(a.b(), b.b()), mix(a.a(), b.a()))
+    let mix = |x: u8, y: u8| {
+        (x as f32 + (y as f32 - x as f32) * t).round() as u8
+    };
+    let [ar, ag, ab, aa] = a.to_srgba_unmultiplied();
+    let [br, bg, bb, ba] = b.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(mix(ar, br), mix(ag, bg), mix(ab, bb),
+                                    mix(aa, ba))
 }
 
 /// Public RGB lerp for callers easing a text/ink color (chrome.rs).
@@ -531,6 +543,59 @@ mod tests {
         // a non-following theme ignores the beam
         assert_eq!(palette("basalt").accent,
                    palette("basalt").with_beam([1.0, 0.0, 0.0]).accent);
+    }
+
+    /// A hairline is its token laid over the panel. These are the
+    /// colours a 1 px frame really has in each dark room (design item
+    /// 15); before the straight-alpha fix they all read near white.
+    #[test]
+    fn hairlines_are_straight_alpha_over_the_panel() {
+        let near = |got: Color32, want: [u8; 3]| {
+            let got = [got.r(), got.g(), got.b()];
+            (0..3).all(|i| (got[i] as i32 - want[i] as i32).abs() <= 1)
+        };
+        for (id, want) in [
+            ("blossom_dark", [0x6a, 0x5b, 0x63]),
+            ("dark", [0x4d, 0x48, 0x51]),
+            ("amoled", [0x5c, 0x5c, 0x5c]),
+            ("amber", [0x63, 0x43, 0x03]),
+            ("chromacore", [0x0a, 0x43, 0x50]),
+            ("fable", [0x39, 0x57, 0x4b]),
+            ("afterglow", [0x37, 0x39, 0x39]),
+            ("basalt", [0x5a, 0x59, 0x58]),
+        ] {
+            let p = palette(id);
+            let seen = p.surface.blend(p.line_strong);
+            assert!(near(seen, want), "{id}: line_strong over the panel \
+                    is {seen:?}, want {want:02x?}");
+            assert_eq!(seen.a(), 255);
+        }
+        let basalt = palette("basalt");
+        assert!(near(basalt.surface.blend(basalt.line), [0x3c, 0x3c, 0x3d]));
+        // a rule is never stronger than the label above it: in every
+        // room the strong line sits closer to the panel than ink_2 does
+        let luma = |c: Color32| {
+            0.2126 * c.r() as f32 + 0.7152 * c.g() as f32
+                + 0.0722 * c.b() as f32
+        };
+        for p in PALETTES.iter() {
+            let panel = luma(p.surface);
+            let rule = (luma(p.surface.blend(p.line_strong)) - panel).abs();
+            let label = (luma(p.ink_2) - panel).abs();
+            assert!(rule < label, "{}: rule {rule} vs label {label}", p.id);
+        }
+    }
+
+    #[test]
+    fn line_tokens_crossfade_as_straight_colour() {
+        let from = palette("amoled").line;        // white at 46
+        let to = palette("amoled").line_strong;   // white at 92
+        let mid = lerp_rgba(from, to, 0.5);
+        // the same white at an alpha halfway between: it must not
+        // darken on the way
+        assert_eq!(mid.to_srgba_unmultiplied(), [255, 255, 255, 69]);
+        assert_eq!(lerp_rgba(from, to, 0.0), from);
+        assert_eq!(lerp_rgba(from, to, 1.0), to);
     }
 
     #[test]

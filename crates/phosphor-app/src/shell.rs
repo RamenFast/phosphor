@@ -4764,8 +4764,10 @@ fn workarea_cache_fresh(age: Duration) -> bool {
 
 /// Scale a chrome color's alpha for the fading toast.
 fn with_toast_alpha(color: egui::Color32, alpha: u8) -> egui::Color32 {
-    let a = (color.a() as u16 * alpha as u16 / 255) as u8;
-    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
+    // Color32 holds premultiplied bytes: fading it is one multiply on
+    // all four. (Rebuilding from r/g/b as if straight darkened every
+    // translucent token a second time.)
+    color.gamma_multiply_u8(alpha)
 }
 
 pub fn run(arguments: &[String]) -> i32 {
