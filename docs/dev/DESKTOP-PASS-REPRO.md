@@ -742,3 +742,7 @@ Worktree build on the stage (`run-wt.sh`; `run-wt-desk.sh` adds `~/.local/bin` t
   compared a live run with a quiet one and was taken back; cap 165 with a live signal read 162.7 too (the 4.12.2 smoke above).
 - **Glass in fullscreen** (4.12.2): a red window behind; the same point reads 204,35,34 through the glass windowed and 0,0,0 fullscreen.
 Look sheets: `~/Nexus/archive/🏮Nexus/2026-12-08/phosphor-deck-card/`.
+- **Package 4.13.0** (`packaging/dist/phosphor_4.13.0_amd64.deb` at 3d13a53, sha256 38f077a9…): its binary on the stage 15:06-15:07: `--version` 4.13.0;
+  the deck card top-left with the cover and all eight controls (looked at); float on → one `phosphor-float` layer, off; M → `border none` 314x314,
+  M → 1100x700; quit, phosphor dumps 67 → 67. Installed by `dpkg -i` 15:07:16; `/usr/bin/phosphor` sha256 e9a8d170… == the smoked binary.
+  Ben's Phosphor (pid 131665, opened 14:32:09) keeps 4.12.1 until it is reopened.
