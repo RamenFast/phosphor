@@ -1137,6 +1137,13 @@ impl Shell {
                     self.wake_render_loop();
                 }
                 UiAction::TargetPicked(combo_id) => {
+                    // every pick is remembered here, whoever made it:
+                    // `ctl target` used to start the capture without
+                    // recording it, so the next LIVE press went back to
+                    // the old source (seen on the stage: picked a
+                    // monitor by ctl, opened a track, pressed LIVE, and
+                    // the chip read the default output again)
+                    self.settings.target_id = Some(combo_id.clone());
                     // switching away restores the sound (v3 law)
                     self.engine.vacuum_release();
                     if self.composing {

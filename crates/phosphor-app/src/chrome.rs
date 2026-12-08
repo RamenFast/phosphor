@@ -163,7 +163,6 @@ impl Shell {
                     UiAction::ScopeLive
                 }),
                 StripEvent::Target(id) => {
-                    self.settings.target_id = Some(id.clone());
                     self.actions.push(UiAction::TargetPicked(id));
                 }
                 StripEvent::Mix => self.mix_panel_open = true,
