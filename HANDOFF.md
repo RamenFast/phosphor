@@ -1,5 +1,27 @@
 # Handoff — next session starts here
 
+## v4.8.0 CUT, not published (December 8, 2026 — the scope floats over a fullscreen game)
+
+Branch `nexus/desktop-pass`, on top of `ea8f1da` (the commit Ben's installed 4.7.4 was built from; local tag `v4.7.4-stable`).
+Nothing is pushed, tagged `v4.8.0`, or released. A local .deb comes from `packaging/build-deb.sh`.
+Ben's ask (2026-12-07): the mini over Arc Raiders, the pin button that did nothing, the wonky right-click, and a design and technical pass.
+
+- **Float.** `P`, the pin button, or `phosphor ctl float on|off|toggle` hangs the scope on a wlr-layer-shell OVERLAY surface:
+  above fullscreen windows, click-through, never focused. It paces to the output it is on and draws at that output's buffer scale.
+  It needs Vulkan and a compositor with wlr-layer-shell. Where there is none, the pin says so (`Caps`, one record of what the window system allows).
+- **Menu.** One card drawn inside the window (pages, not submenus); in the mini it is a sheet. The second toplevel window is gone.
+- **Mini.** The edge shows on hover, the pointer recalls the track, the track card sits on a plate, "no signal" is one elided line.
+- **Colour.** Hairlines in straight alpha, one rail widget for every slider, labels in `ink_2`, selection as a wash.
+- **Fixed.** Every quit on Wayland ended in SIGSEGV (BUGLOG #32). The full window came back mini-sized after a quit from the mini (#33).
+  `ctl raise` reports when the compositor would not raise; `ctl target` refuses an id that names nothing. RustSec audit 7 → 2.
+
+Proven on a headless SwayFX stage only (2560x1440@165, isolated HOME): `docs/dev/DESKTOP-PASS-REPRO.md` says what was seen, by number or by eye, and what was not.
+**Not seen:** a real game under the float on Ben's desk and what it costs the game's frames, X11/XWayland for the menu, scale 2 for the menu and the mini,
+the kit editor, arrow keys on a rail, a tray quit, a logout.
+
+**Next (4.9.0):** layout, `docs/dev/DESKTOP-PASS-DESIGN.md` items 22–34 (the transport row first). Open with Ben: Esc in the plain full window still quits.
+Papers: `docs/dev/DESKTOP-PASS-2026-12.md` (findings), `-PLAN.md` (decisions), `-DESIGN.md`, `-TECH.md`, `-REPRO.md` (evidence beside it in `desktop-pass-repro/`).
+
 ## Desktop local hardening build (September 5, 2026)
 
 The desktop refinement is installed locally. Version remains 4.7.4 to preserve the concurrent mobile boundary.

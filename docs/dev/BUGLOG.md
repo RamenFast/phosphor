@@ -882,3 +882,23 @@ The repaired native buttons pause, resume, advance, and return tracks. Real MPRI
 Play also recovers a stopped VLC. A loaded local file resumes through its own button without pausing VLC.
 Pure tests cover paused/stopped retention, disappeared buses, unrelated paused players, explicit app keys, playing-player priority, and local ownership.
 `tests/receipts/native-external.sh` retains the real-player regression and shares isolated startup/cleanup with the existing desktop suite.
+
+## #32 · Every quit on Wayland ended in SIGSEGV (found 2026-12-07, fixed in 4.8.0, `7449062`)
+
+**Symptom:** after the log's last line, each quit left a core dump: `wl_proxy_destroy` under `smithay_clipboard::worker`. 4.7.4 does it too.
+Nothing visible broke, so nobody had looked; `coredumpctl` had been collecting them.
+**Cause:** egui-winit's clipboard runs a worker thread on winit's `wl_display`. `run_app` drops the event loop, which disconnects the display,
+before the Shell and the Clipboard inside its Graphics are dropped. The worker then destroys its selection proxies on a freed display.
+**Law:** whatever holds a proxy on winit's display is dropped in `ApplicationHandler::exiting`, the last callback with the connection alive.
+The float surface and the Graphics go there. A new owner of Wayland objects joins them.
+**Checks:** on the headless SwayFX stage the dump count stayed the same across six quits (`ctl quit` from full twice, from the mini, with the float on,
+a compositor close, after playing a file). The last build before the fix added one on its quit (30 → 31). Not tried: X11, a tray quit, a session logout.
+
+## #33 · The full window came back mini-sized after a quit from the mini (found 2026-12-08, fixed in 4.8.0, `632b6cb`)
+
+**Symptom:** quit while in the mini, launch again: the full window opened as a 314x314 square with its chrome crammed in.
+**Cause:** not ours alone. swayfx-nexus remembers floating geometry per app (`floating-memory.tsv`) and hands a relaunch the last window's size.
+The last window was the mini. The app accepted whatever size the compositor configured.
+**Law:** `launch_size_fix`: within 1.5 s of launch, a square of exactly `mini_size` that is not the saved window size gets one request for the saved size.
+Nothing else is corrected: a user who saved the full window at that square keeps it. Position stays the compositor's (a Wayland client cannot place itself).
+**Checks:** stage, twice: quit from the mini, relaunch, window rect 1100x700. A pure test covers the square, other sizes, a saved square, a late event, and no launch time.
