@@ -97,216 +97,92 @@ pub struct PostcardState {
 }
 
 impl Shell {
-    /// Acquisition, display, source, and export groups wrap without splitting controls.
-    pub(crate) fn ui_toolbar(&mut self, ui: &mut egui::Ui) {
-        let source_width = (ui.available_width() - 24.0).clamp(260.0, 360.0);
-        ui.horizontal_wrapped(|ui| {
-            control_group(ui, "acquisition", 150.0, |ui| {
-            // a lamp toggle (design 3.6 kind 1): the lamp is the beam
-            // while capture is on
-            let beam = crate::theme::beam_ink(self.current_theme().beam_color);
-            if crate::controls::lamp_toggle(ui, &self.active_palette, beam,
-                    crate::controls::label_job("Live", egui::Color32::PLACEHOLDER),
-                    self.capture_on,
-                    "Toggle audio capture (Space). Off = zero CPU.")
-                .clicked()
-            {
-                self.actions.push(if self.capture_on {
-                    UiAction::CaptureOff
-                } else {
-                    UiAction::CaptureOn
-                });
-            }
-            if self.bevel_button(ui, icon::FOLDER_OPEN,
-                                 "Play audio file (O)").clicked()
-            {
-                self.actions.push(UiAction::OpenFile);
-            }
-            if self.settings.show_pin_button
-                && self.bevel_toggle(ui, icon::PUSH_PIN,
-                                     self.pin_is_on(),
-                                     self.caps.pin().hint())
-            {
-                self.actions.push(UiAction::PinToggle);
-            }
-
-            });
-            control_group(ui, "display-mode", 194.0, |ui| {
-                ui.label(egui::RichText::new("MODE").monospace().small()
-                    .color(self.active_palette.ink_2));
-                let mode_label = DISPLAY_MODES
-                    .iter()
-                    .find(|(id, _)| *id == self.settings.display_mode)
-                    .map(|(_, label)| *label)
-                    .unwrap_or("XY (scope art)");
-                egui::ComboBox::from_id_salt("mode")
-                    .width(142.0)
-                    .truncate()
-                    .selected_text(mode_label)
-                    .show_ui(ui, |ui| {
-                        for (id, label) in DISPLAY_MODES {
-                            if ui.selectable_label(
-                                self.settings.display_mode == id, label)
-                                .clicked()
-                            {
-                                self.settings.display_mode = id.to_string();
-                                self.actions.push(UiAction::ModeChanged);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "The ways to see sound — XY scope art, \
-                         waveforms, spectra, true 3D");
-
-            });
-            control_group(ui, "exports", 64.0, |ui| {
-                if self.bevel_button(
-                        ui, icon::CAMERA,
-                        "Snapshot to ~/Pictures/Phosphor (S)")
-                    .clicked()
-                {
-                    self.actions.push(UiAction::SaveSnapshot);
-                }
-                if self.bevel_button(
-                        ui, icon::RECORD,
-                        "Save the last 10 s as mp4 with sound (C)")
-                    .clicked()
-                {
-                    self.actions.push(UiAction::SaveClip);
-                }
-            });
-            ui.add_space((ui.available_size_before_wrap().x - source_width - ui.spacing().item_spacing.x).max(0.0));
-            control_group(ui, "source-select", source_width, |ui| {
-                use crate::shell::BeamSource;
-                let kind_icon = match &self.beam_source {
-                    BeamSource::Player { .. } => icon::PLAY,
-                    BeamSource::Mix { .. } => icon::STACK,
-                    BeamSource::Capture { combo_id } => {
-                        if combo_id.starts_with("app:") {
-                            icon::MUSIC_NOTE
-                        } else if combo_id.ends_with(".monitor") {
-                            icon::SPEAKER_HIGH
-                        } else {
-                            icon::MICROPHONE
-                        }
-                    }
-                    BeamSource::Silent => icon::SPEAKER_X,
-                };
-                ui.label(egui::RichText::new("SOURCE").monospace().small()
-                    .color(self.active_palette.ink_2));
-
-                let selected_label = self.beam_source.combo_label(|id| {
-                    self.target_cache.iter()
-                        .find(|t| t.combo_id() == id)
-                        .map(|t| t.label.clone())
-                });
-                bounded_combo(ui, "target", source_width - 126.0,
-                    &selected_label, |ui| {
-                        let mut clicked = None;
-                        // grouped: OUT (whole outputs) · APP (one
-                        // program) · IN (microphones) — the flat list
-                        // made the three kinds blur together
-                        let mut last_kind = "";
-                        for target in &self.target_cache {
-                            let id = target.combo_id();
-                            let kind = if id.starts_with("app:") {
-                                "APPLICATIONS"
-                            } else if id.ends_with(".monitor") {
-                                "OUTPUTS"
-                            } else {
-                                "MICROPHONES"
-                            };
-                            if kind != last_kind {
-                                if !last_kind.is_empty() {
-                                    ui.add_space(2.0);
-                                }
-                                ui.label(egui::RichText::new(kind)
-                                    .monospace().size(10.0)
-                                    .color(self.active_palette.ink_2));
-                                last_kind = kind;
-                            }
-                            // the check marks what actually FEEDS the
-                            // beam — nothing is checked while a file
-                            // plays (that was the ghost-selection bug)
-                            let checked = matches!(&self.beam_source,
-                                BeamSource::Capture { combo_id }
-                                    if *combo_id == id);
-                            if ui.selectable_label(checked, &target.label)
-                                .clicked()
-                            {
-                                clicked = Some(id);
-                            }
-                        }
-                        ui.separator();
-                        let mixing = matches!(&self.beam_source,
-                                              BeamSource::Mix { .. });
-                        if ui.selectable_label(
-                            mixing,
-                            format!("{}  Mix several apps…",
-                                    icon::STACK))
-                            .clicked()
-                        {
-                            self.mix_panel_open = true;
-                        }
-                        if let Some(id) = clicked {
-                            self.settings.target_id = Some(id.clone());
-                            self.actions.push(UiAction::TargetPicked(id));
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        format!("{selected_label}\nAPP: one application. OUT: whole output. IN: microphone."));
-
-                if self.bevel_button(ui, icon::ARROW_CLOCKWISE,
-                                     "Re-scan devices and playing apps")
-                    .clicked()
-                {
-                    self.actions.push(UiAction::RefreshTargets);
-                }
-
-                ui.label(kind_icon);
-            });
+    /// The strip (design 3.1, item 25): one 36 px row in place of the
+    /// toolbar and the slider row. Drawn by `controls::strip`; this
+    /// builds its model and applies what it hands back.
+    pub(crate) fn ui_strip(&mut self, ui: &mut egui::Ui) {
+        use crate::controls::{Readouts, StripEvent, StripModel};
+        use crate::shell::BeamSource;
+        let palette = self.active_palette;
+        let source_glyph = match &self.beam_source {
+            BeamSource::Player { .. } => icon::FILE_AUDIO,
+            BeamSource::Mix { .. } => icon::STACK,
+            BeamSource::Capture { combo_id } if combo_id.starts_with("app:") =>
+                icon::MUSIC_NOTE,
+            BeamSource::Capture { combo_id } if combo_id.ends_with(".monitor") =>
+                icon::SPEAKER_HIGH,
+            BeamSource::Capture { .. } => icon::MICROPHONE,
+            BeamSource::Silent => icon::SPEAKER_X,
+        };
+        let source = self.beam_source.combo_label(|id| {
+            self.target_cache.iter()
+                .find(|t| t.combo_id() == id)
+                .map(|t| t.label.clone())
         });
-    }
-
-    /// The readout row: GAIN, GLOW, BEAM as chips (design 3.6 kind 3,
-    /// item 24), then the settings pair.
-    pub(crate) fn ui_sliders(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let palette = self.active_palette;
-            let values = crate::controls::Readouts {
+        let source_hover = match &self.beam_source {
+            BeamSource::Player { path } => path.display().to_string(),
+            _ => format!("{source}\nAPP: one application. OUT: whole \
+                          output. IN: microphone."),
+        };
+        let targets: Vec<(String, String)> = self.target_cache.iter()
+            .map(|target| (target.combo_id(), target.label.clone()))
+            .collect();
+        let float_hover = format!("Float (P): {}", self.caps.pin().hint());
+        let mut text_ids = std::mem::take(&mut self.text_focus_ids);
+        let events = crate::controls::strip(ui, &palette, &StripModel {
+            capture_on: self.capture_on,
+            beam: crate::theme::beam_ink(self.current_theme().beam_color),
+            source_glyph,
+            source: &source,
+            source_hover: &source_hover,
+            targets: &targets,
+            scoping: match &self.beam_source {
+                BeamSource::Capture { combo_id } => Some(combo_id.as_str()),
+                _ => None,
+            },
+            mixing: matches!(&self.beam_source, BeamSource::Mix { .. }),
+            mode: &self.settings.display_mode,
+            readouts: Readouts {
                 gain: if self.settings.auto_gain { self.effective_gain }
                       else { self.settings.gain },
                 auto_gain: self.settings.auto_gain,
                 glow: self.settings.persistence,
                 beam: self.settings.beam_energy,
-            };
-            let mut text_ids = std::mem::take(&mut self.text_focus_ids);
-            let events = crate::controls::readout_chips(
-                ui, &palette, &values, &mut text_ids);
-            self.text_focus_ids = text_ids;
-            for event in events {
-                self.apply_readout_event(event);
+            },
+            float: self.settings.show_pin_button
+                .then_some((self.pin_is_on(), float_hover.as_str())),
+            manual_open: self.manual_open,
+            settings_open: self.settings_panel_open,
+        }, &mut text_ids);
+        self.text_focus_ids = text_ids;
+        for event in events {
+            match event {
+                StripEvent::Live => self.actions.push(if self.capture_on {
+                    UiAction::CaptureOff
+                } else {
+                    UiAction::CaptureOn
+                }),
+                StripEvent::Target(id) => {
+                    self.settings.target_id = Some(id.clone());
+                    self.actions.push(UiAction::TargetPicked(id));
+                }
+                StripEvent::Mix => self.mix_panel_open = true,
+                StripEvent::Rescan => self.actions.push(UiAction::RefreshTargets),
+                StripEvent::Mode(id) => {
+                    self.settings.display_mode = id.to_string();
+                    self.actions.push(UiAction::ModeChanged);
+                }
+                StripEvent::Readout(event) => self.apply_readout_event(event),
+                StripEvent::Snapshot => self.actions.push(UiAction::SaveSnapshot),
+                StripEvent::Clip => self.actions.push(UiAction::SaveClip),
+                // the same actions the P and M keys run
+                StripEvent::Float => self.actions.push(UiAction::PinToggle),
+                StripEvent::Mini => self.actions.push(UiAction::MiniToggle),
+                StripEvent::Help => self.manual_open = !self.manual_open,
+                StripEvent::Settings =>
+                    self.settings_panel_open = !self.settings_panel_open,
             }
-
-            // the settings pair rides the far right of THIS row so the
-            // gear sits directly BELOW the toolbar's source icon (Ben:
-            // "farmost right, below the music icon"), Manual beside it
-            ui.add_space((ui.available_size_before_wrap().x - 64.0 - ui.spacing().item_spacing.x).max(0.0));
-            control_group(ui, "settings-tools", 64.0, |ui| {
-                    if self.bevel_toggle(ui, icon::BOOK_OPEN,
-                                         self.manual_open, "Manual")
-                    {
-                        self.manual_open = !self.manual_open;
-                    }
-                    if self.bevel_toggle(ui, icon::GEAR,
-                                         self.settings_panel_open, "Settings")
-                    {
-                        self.settings_panel_open = !self.settings_panel_open;
-                    }
-                });
-        });
+        }
     }
 
     /// What a readout chip did, applied as the old slider row did.
@@ -1067,17 +943,6 @@ impl Shell {
         response.on_hover_text(tooltip)
     }
 
-    /// Standard-tier toggle: same bevel, the face eases toward the
-    /// accent while active (no rim — that stays carved-primary).
-    /// Returns true on click.
-    pub(crate) fn bevel_toggle(&self, ui: &mut egui::Ui, label: &str,
-                               active: bool, tooltip: &str) -> bool {
-        let (rect, response, galley) = self.bevel_base(ui, label, false);
-        let mix = ui.ctx().animate_bool(response.id, active) * 0.22;
-        self.bevel_paint(ui, rect, &response, galley, mix);
-        response.on_hover_text(tooltip).clicked()
-    }
-
     fn bevel_base(&self, ui: &mut egui::Ui, label: &str, wide: bool)
         -> (egui::Rect, egui::Response, std::sync::Arc<egui::Galley>)
     {
@@ -1160,7 +1025,7 @@ impl Shell {
                 if apps.is_empty() {
                     ui.label(egui::RichText::new(
                         "no apps are playing right now — start some \
-                         sound, then Refresh (⟳ in the toolbar)")
+                         sound, then Re-scan (the source chip's list)")
                         .color(self.active_palette.ink_2));
                 }
                 for (id, label) in &apps {
@@ -1666,7 +1531,7 @@ impl Shell {
         }
     }
 
-    /// Refresh the toolbar's target list (§4.3 semantics: rebuild,
+    /// Refresh the source chip's target list (§4.3 semantics: rebuild,
     /// restore selection by id, else default monitor, else first).
     pub(crate) fn refresh_target_cache(&mut self) {
         self.target_cache = self.engine.targets();
@@ -1700,135 +1565,4 @@ fn section(ui: &mut egui::Ui, title: &str, quiet: egui::Color32)
         egui::RichText::new(title).monospace().small().color(quiet));
     ui.separator();
     response
-}
-
-/// Keep short-window chrome scrollable without trapping the panel at its old height.
-pub(crate) fn instrument_scroll<R>(ui: &mut egui::Ui, height: f32,
-                                   contents: impl FnOnce(&mut egui::Ui) -> R)
-                                   -> egui::scroll_area::ScrollAreaOutput<R> {
-    ui.set_max_height(height);
-    let mut clip = ui.clip_rect();
-    clip.max.y = (ui.max_rect().top() + height).min(ui.ctx().content_rect().bottom());
-    ui.set_clip_rect(clip);
-    egui::ScrollArea::vertical().id_salt("instrument-scroll")
-        .max_height(height)
-        .scroll_source(egui::scroll_area::ScrollSource {
-            drag: false, ..Default::default()
-        })
-        .auto_shrink([false, true]).show(ui, contents)
-}
-
-/// A fixed allocation makes wrapping move the whole group, not individual widgets.
-fn control_group<R>(ui: &mut egui::Ui, id: &str, width: f32,
-                    contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.allocate_ui_with_layout(egui::vec2(width, 30.0),
-        egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.push_id(id, contents).inner
-        }).inner
-}
-
-fn bounded_combo<R>(ui: &mut egui::Ui, id: &str, width: f32, selected: &str,
-                    contents: impl FnOnce(&mut egui::Ui) -> R)
-                    -> egui::InnerResponse<Option<R>> {
-    ui.allocate_ui_with_layout(egui::vec2(width, 30.0),
-        egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            egui::ComboBox::from_id_salt(id).width(width).truncate()
-                .selected_text(selected).show_ui(ui, contents)
-        }).inner
-}
-
-#[cfg(test)]
-mod layout_tests {
-    #[test]
-    fn instrument_scroll_grows_after_resize_and_keeps_widget_ids() {
-        let ctx = egui::Context::default();
-        let mut ids = Vec::new();
-        for height in [640.0, 240.0, 640.0] {
-            let mut current = Vec::new();
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-                    egui::vec2(480.0, height))),
-                ..Default::default()
-            }, |ctx| {
-                let budget = (height - 112.0).max(64.0);
-                let panel = egui::TopBottomPanel::top("instrument-test")
-                    .frame(egui::Frame::NONE.inner_margin(8.0))
-                    .show(ctx, |ui| super::instrument_scroll(ui, budget, |ui| {
-                        for name in ["Live", "Source", "Gain", "Beam", "Seek", "Settings"] {
-                            let r = ui.add_sized([200.0, 32.0], egui::Button::new(name));
-                            current.push(r.id);
-                        }
-                    }));
-                assert!(panel.response.rect.height() <= height - 90.0);
-                let scroll = panel.inner;
-                if height > 300.0 {
-                    assert!(scroll.inner_rect.height() >= scroll.content_size.y,
-                        "remembered panel height clipped the restored controls");
-                } else {
-                    assert!(scroll.content_size.y > scroll.inner_rect.height(),
-                        "short chrome should scroll, not hide the scope");
-                }
-            });
-            if ids.is_empty() { ids = current; }
-            else { assert_eq!(ids, current); }
-        }
-    }
-
-    #[test]
-    fn long_source_keeps_refresh_and_status_inside_its_cell() {
-        let ctx = egui::Context::default();
-        let _ = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO, egui::vec2(480.0, 400.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let left = ui.cursor().left();
-                super::control_group(ui, "source-select", 360.0, |ui| {
-                    ui.label(egui::RichText::new("SOURCE").monospace().small());
-                    let combo = super::bounded_combo(ui, "target", 234.0,
-                        &"Long source name ".repeat(15), |ui| { ui.label("source"); });
-                    let refresh = ui.button("R");
-                    let status = ui.label("S");
-                    for rect in [combo.response.rect, refresh.rect, status.rect] {
-                        assert!(rect.right() <= left + 360.0, "escaped cell: {rect:?}");
-                    }
-                });
-            });
-        });
-    }
-
-    #[test]
-    fn calibration_groups_wrap_intact_with_stable_widget_ids() {
-        let ctx = egui::Context::default();
-        let mut ids = Vec::new();
-        for width in [640.0, 480.0, 640.0] {
-            let mut cells = Vec::new();
-            let mut current_ids = Vec::new();
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO, egui::vec2(width, 400.0))),
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for name in ["Gain", "Glow", "Beam"] {
-                            super::control_group(ui, name, 218.0, |ui| {
-                                let r = ui.add_sized([200.0, 26.0], egui::Button::new(name));
-                                cells.push(r.rect);
-                                current_ids.push(r.id);
-                            });
-                        }
-                    });
-                });
-            });
-            for cell in &cells {
-                assert!(cell.left() >= 0.0 && cell.right() <= width,
-                    "cell {cell:?} escaped width {width}");
-            }
-            assert!(cells[2].top() > cells[0].top(), "third cell must wrap");
-            if ids.is_empty() { ids = current_ids; }
-            else { assert_eq!(ids, current_ids); }
-        }
-    }
 }

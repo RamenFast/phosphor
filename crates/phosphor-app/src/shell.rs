@@ -435,8 +435,9 @@ pub(crate) enum BeamSource {
 }
 
 impl BeamSource {
-    /// What the collapsed target combo shows (chrome prepends the kind
-    /// icon). `resolve` maps a combo id to its human label.
+    /// What the collapsed source chip shows (the chip carries the kind
+    /// icon): `File` while a file plays (the rail names the track).
+    /// `resolve` maps a combo id to its human label.
     pub(crate) fn combo_label(
         &self, resolve: impl Fn(&str) -> Option<String>) -> String
     {
@@ -445,9 +446,7 @@ impl BeamSource {
                 resolve(combo_id).unwrap_or_else(|| combo_id.clone()),
             BeamSource::Mix { combo_ids } =>
                 format!("APP mix ({})", combo_ids.len()),
-            BeamSource::Player { path } => path.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "playing file".into()),
+            BeamSource::Player { .. } => "File".into(),
             BeamSource::Silent => "— pick a source —".into(),
         }
     }
@@ -3648,22 +3647,15 @@ impl Shell {
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
-                let chrome_height = (ctx.content_rect().height() - 112.0).max(64.0);
-                egui::TopBottomPanel::top("toolbar")
-                    .frame(egui::Frame::NONE
-                        .fill(self.active_palette.surface)
-                        .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 })
-                        .stroke(egui::Stroke::new(1.0, self.active_palette.line)))
-                    .show(ctx, |ui| {
-                    crate::chrome::instrument_scroll(ui, chrome_height, |ui| {
-                    self.ui_toolbar(ui);
-                    self.ui_sliders(ui);
-                    });
-                });
+                // the strip: one 36 px row at the top (design 3.1, item
+                // 25); 76 px with the rail, and no state but a loaded
+                // track or a linked player changes that
+                let palette = self.active_palette;
+                crate::controls::strip_panel(&palette)
+                    .show(ctx, |ui| self.ui_strip(ui));
                 // the rail: one 40 px row at the bottom while a track is
                 // loaded or a player is linked (design 3.1, item 23)
                 if self.rail_shown() {
-                    let palette = self.active_palette;
                     crate::controls::rail_panel(&palette)
                         .show(ctx, |ui| self.ui_rail(ui));
                 }
@@ -3683,7 +3675,7 @@ impl Shell {
             // hide: a safety question is never deferred
             self.ui_epilepsy_prompt(ctx);
             // (the bottom status bar is gone — track state lives in the
-            //  transport row, fps is a scope overlay, transient notes
+            //  rail, fps is a scope overlay, transient notes
             //  are on-scope toasts; consolidation per the design pass)
             let central = egui::CentralPanel::default()
                 .frame(egui::Frame::NONE);

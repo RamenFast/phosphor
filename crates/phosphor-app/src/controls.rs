@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The docked chrome of the full window (design 3.1 and 3.6, items 22
-//! to 25): the rail along the bottom, and the control kinds it is made
-//! of: the lamp toggle, the icon button and the chip.
+//! to 25): the strip along the top, the rail along the bottom, 76 px
+//! together, and the control kinds they are made of: the lamp toggle,
+//! the icon button and the chip.
 //!
 //! Everything here is a free function over a palette and a plain model
 //! that hands back what was pressed, so a headless egui pass can draw
-//! and measure it without a Shell, and so moving the rail into an
-//! `egui::Area` later (item 26) changes only where its Ui comes from.
+//! and measure it without a Shell, and so moving the strip or the rail
+//! into an `egui::Area` later (item 26) changes only where its Ui
+//! comes from.
 //!
 //! Not to be confused with `crate::rail::Rail`, the slider widget; the
 //! rail's seek hairline is one of those.
@@ -18,6 +20,8 @@ use egui_phosphor::regular as icon;
 
 use crate::theme::{lerp_ink, Palette};
 
+/// The strip: one row along the top (design 3.1).
+pub(crate) const STRIP_HEIGHT: f32 = 36.0;
 /// The rail: one row along the bottom (design 3.1).
 pub(crate) const RAIL_HEIGHT: f32 = 40.0;
 /// Every control's height, and an icon button's side (design 3.4).
@@ -36,6 +40,10 @@ const ART: f32 = 28.0;
 const GLYPH: f32 = 16.0;
 const LAMP: f32 = 6.0;
 const CHIP_PAD: f32 = 6.0;
+/// The mode chip's width, and the source chip's range: it takes what
+/// the strip has left between these (size classes are item 27).
+const MODE_WIDTH: f32 = 168.0;
+const SOURCE_WIDTH: std::ops::RangeInclusive<f32> = 120.0..=220.0;
 
 /// Label style (design 3.3): mono 11, caps, +0.6 px letter spacing.
 fn label_format(color: Color32) -> TextFormat {
@@ -57,6 +65,17 @@ pub(crate) fn label_job(text: &str, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.append(&text.to_uppercase(), 0.0, label_format(color));
     job
+}
+
+/// The strip's docked panel: exactly `STRIP_HEIGHT`, no frame (a
+/// frame's stroke would add to the height); the strip draws its own
+/// bottom rule.
+pub(crate) fn strip_panel(palette: &Palette) -> egui::TopBottomPanel {
+    egui::TopBottomPanel::top("strip")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_height(STRIP_HEIGHT)
+        .frame(egui::Frame::NONE.fill(palette.surface))
 }
 
 /// The rail's docked panel: exactly `RAIL_HEIGHT`, no frame (a frame's
@@ -400,6 +419,208 @@ pub(crate) fn readout_chips(ui: &mut Ui, palette: &Palette, values: &Readouts,
     events
 }
 
+/// A chip that opens a list (the source and the mode): the chip's face
+/// and frame on egui's ComboBox, `width` wide and `CONTROL` high.
+fn combo_chip<R>(ui: &mut Ui, palette: &Palette, id: &str, width: f32,
+                 selected: LayoutJob, tooltip: &str,
+                 contents: impl FnOnce(&mut Ui) -> R) -> Response {
+    ui.allocate_ui_with_layout(vec2(width, CONTROL),
+        Layout::left_to_right(Align::Center), |ui| {
+        let style = ui.style_mut();
+        style.spacing.interact_size.y = CONTROL;
+        style.spacing.button_padding = vec2(CHIP_PAD, 4.0);
+        let widgets = &mut style.visuals.widgets;
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        for state in [&mut widgets.hovered, &mut widgets.active,
+                      &mut widgets.open] {
+            state.bg_stroke = Stroke::new(1.0, palette.line_strong);
+        }
+        for state in [&mut widgets.inactive, &mut widgets.hovered,
+                      &mut widgets.active, &mut widgets.open] {
+            state.weak_bg_fill = palette.surface_2;
+            state.expansion = 0.0;
+            state.fg_stroke = Stroke::new(1.0, palette.ink_2);
+        }
+        egui::ComboBox::from_id_salt(id).width(width).truncate()
+            .selected_text(selected).show_ui(ui, contents)
+            .response.on_hover_text(tooltip)
+    }).inner
+}
+
+/// What the strip shows.
+pub(crate) struct StripModel<'a> {
+    pub capture_on: bool,
+    /// the live beam colour, lent to the LIVE lamp
+    pub beam: Color32,
+    /// the source kind's icon, inside the source chip
+    pub source_glyph: &'a str,
+    /// `File` while a file plays, else the scoped target's name
+    pub source: &'a str,
+    pub source_hover: &'a str,
+    /// (combo id, label) of every capture target
+    pub targets: &'a [(String, String)],
+    /// the target that feeds the beam now, if one does
+    pub scoping: Option<&'a str>,
+    pub mixing: bool,
+    pub mode: &'a str,
+    pub readouts: Readouts,
+    /// (on, hover) while the float button is shown
+    pub float: Option<(bool, &'a str)>,
+    pub manual_open: bool,
+    pub settings_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum StripEvent {
+    Live,
+    Target(String),
+    Mix,
+    Rescan,
+    Mode(&'static str),
+    Readout(ReadoutEvent),
+    Snapshot,
+    Clip,
+    Float,
+    Mini,
+    Help,
+    Settings,
+}
+
+/// The strip (design 3.1): LIVE, the source chip, the mode chip, the
+/// three readout chips, a gap, then snapshot, clip, float, mini, help
+/// and settings as icon buttons. The icon buttons are laid first from
+/// the right, so a narrow window cuts the readouts, never settings.
+/// `ui` is the strip's whole bar.
+pub(crate) fn strip(ui: &mut Ui, palette: &Palette, model: &StripModel,
+                    text_ids: &mut std::collections::HashSet<Id>)
+                    -> Vec<StripEvent> {
+    let mut events = Vec::new();
+    let bar = ui.max_rect();
+    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5,
+                       Stroke::new(1.0, palette.line));
+    let row = row_rect(bar);
+
+    let right = ui.scope_builder(UiBuilder::new().id_salt("strip-right")
+        .max_rect(row).layout(Layout::right_to_left(Align::Center)), |ui| {
+        ui.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
+        if icon_button(ui, palette, icon::GEAR, model.settings_open,
+                       "Settings").clicked() {
+            events.push(StripEvent::Settings);
+        }
+        if icon_button(ui, palette, icon::BOOK_OPEN, model.manual_open,
+                       "Manual").clicked() {
+            events.push(StripEvent::Help);
+        }
+        if icon_button(ui, palette, icon::PICTURE_IN_PICTURE, false,
+                       "Mini (M)").clicked() {
+            events.push(StripEvent::Mini);
+        }
+        if let Some((on, hover)) = model.float
+            && icon_button(ui, palette, icon::PUSH_PIN, on, hover).clicked()
+        {
+            events.push(StripEvent::Float);
+        }
+        if icon_button(ui, palette, icon::RECORD, false,
+                       "Save the last 10 s as mp4 with sound (C)").clicked() {
+            events.push(StripEvent::Clip);
+        }
+        if icon_button(ui, palette, icon::CAMERA, false,
+                       "Snapshot to ~/Pictures/Phosphor (S)").clicked() {
+            events.push(StripEvent::Snapshot);
+        }
+    }).response.rect;
+
+    let left_rect = Rect::from_min_max(row.min,
+        pos2((right.left() - GROUP_GAP).max(row.left()), row.max.y));
+    let mut left = ui.new_child(UiBuilder::new().id_salt("strip-left")
+        .max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
+    left.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+    left.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
+    if lamp_toggle(&mut left, palette, model.beam,
+                   label_job("Live", Color32::PLACEHOLDER), model.capture_on,
+                   "Toggle audio capture (Space). Off = zero CPU.").clicked() {
+        events.push(StripEvent::Live);
+    }
+    left.add_space(GROUP_GAP - ITEM_GAP);
+    let source_width = (left.available_width() - 3.0 * GROUP_GAP - MODE_WIDTH
+        - 3.0 * CHIP_WIDTH - 2.0 * ITEM_GAP)
+        .clamp(*SOURCE_WIDTH.start(), *SOURCE_WIDTH.end());
+    let mut source = LayoutJob::default();
+    source.append(model.source_glyph, 0.0, TextFormat {
+        font_id: FontId::proportional(14.0), color: palette.ink_2,
+        valign: Align::Center, ..Default::default()
+    });
+    source.append(model.source, 8.0, TextFormat {
+        font_id: data_font(), color: palette.ink,
+        valign: Align::Center, ..Default::default()
+    });
+    combo_chip(&mut left, palette, "target", source_width, source,
+               model.source_hover, |ui| {
+        // grouped: OUT (whole outputs) · APP (one program) · IN
+        // (microphones) — a flat list made the three kinds blur
+        let mut last_kind = "";
+        for (id, label) in model.targets {
+            let kind = if id.starts_with("app:") {
+                "Applications"
+            } else if id.ends_with(".monitor") {
+                "Outputs"
+            } else {
+                "Microphones"
+            };
+            if kind != last_kind {
+                if !last_kind.is_empty() {
+                    ui.add_space(2.0);
+                }
+                ui.label(label_job(kind, palette.ink_2));
+                last_kind = kind;
+            }
+            // the check marks what actually FEEDS the beam — nothing is
+            // checked while a file plays (the ghost-selection bug)
+            if ui.selectable_label(model.scoping == Some(id.as_str()), label)
+                .clicked()
+            {
+                events.push(StripEvent::Target(id.clone()));
+            }
+        }
+        ui.separator();
+        if ui.selectable_label(model.mixing,
+            format!("{}  Mix several apps…", icon::STACK)).clicked()
+        {
+            events.push(StripEvent::Mix);
+        }
+        // the refresh button that sat beside the old source combo
+        if ui.selectable_label(false,
+            format!("{}  Re-scan devices and apps", icon::ARROW_CLOCKWISE))
+            .clicked()
+        {
+            events.push(StripEvent::Rescan);
+        }
+    });
+    left.add_space(GROUP_GAP - ITEM_GAP);
+    let mut mode = label_job("Mode", palette.ink_2);
+    let mode_label = crate::chrome::DISPLAY_MODES.iter()
+        .find(|(id, _)| *id == model.mode)
+        .map(|(_, label)| *label)
+        .unwrap_or("XY (scope art)");
+    mode.append(mode_label, 8.0, TextFormat {
+        font_id: data_font(), color: palette.ink,
+        valign: Align::Center, ..Default::default()
+    });
+    combo_chip(&mut left, palette, "mode", MODE_WIDTH, mode,
+               "The ways to see sound — XY scope art, waveforms, spectra, \
+                true 3D", |ui| {
+        for (id, label) in crate::chrome::DISPLAY_MODES {
+            if ui.selectable_label(model.mode == id, label).clicked() {
+                events.push(StripEvent::Mode(id));
+            }
+        }
+    });
+    left.add_space(GROUP_GAP - ITEM_GAP);
+    events.extend(readout_chips(&mut left, palette, &model.readouts, text_ids)
+        .into_iter().map(StripEvent::Readout));
+    events
+}
+
 /// The track volume chip on the rail.
 pub(crate) const VOLUME: ChipSpec = ChipSpec {
     label: "Vol",
@@ -695,6 +916,111 @@ mod tests {
             assert_eq!(scope.bottom(), 640.0 - RAIL_HEIGHT,
                        "the scope ends at the rail");
         }
+    }
+
+    fn strip_model(targets: &[(String, String)]) -> StripModel<'_> {
+        StripModel {
+            capture_on: true,
+            beam: Color32::GREEN,
+            source_glyph: icon::FILE_AUDIO,
+            source: "File",
+            source_hover: "/music/01 galore.flac",
+            targets,
+            scoping: None,
+            mixing: false,
+            mode: "xy45",
+            readouts: Readouts { gain: 1.42, auto_gain: false, glow: 0.3,
+                                 beam: 8.0 },
+            float: Some((false, "Float (P)")),
+            manual_open: false,
+            settings_open: true,
+        }
+    }
+
+    fn targets() -> Vec<(String, String)> {
+        vec![("app:spotify".into(), "Spotify".into()),
+             ("alsa_output.pci.analog-stereo.monitor".into(),
+              "Built-in Audio Analog Stereo".into())]
+    }
+
+    #[test]
+    fn strip_and_rail_are_76_together_and_the_strip_is_one_row() {
+        let ctx = context();
+        let targets = targets();
+        // the "everything" size class: 900 px and up
+        for width in [900.0, 980.0, 1600.0] {
+            let (mut strip_rect, mut rail_rect, mut scope) =
+                (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
+            let _ = ctx.run(input(width, 640.0), |ctx| {
+                let palette = crate::theme::palette("blossom-dark");
+                let mut ids = Default::default();
+                strip_rect = strip_panel(&palette).show(ctx, |ui| {
+                    assert!(strip(ui, &palette, &strip_model(&targets), &mut ids)
+                        .is_empty());
+                }).response.rect;
+                rail_rect = rail_panel(&palette).show(ctx, |ui| {
+                    rail(ui, &palette, Color32::GREEN, &local_model("galore"),
+                         &mut ids);
+                }).response.rect;
+                scope = egui::CentralPanel::default().frame(egui::Frame::NONE)
+                    .show(ctx, |ui| ui.max_rect()).inner;
+                let controls: Vec<_> = widgets_in(ctx, strip_rect).into_iter()
+                    .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
+                    .collect();
+                // LIVE, source, mode, three readouts, six icon buttons
+                // (snapshot, clip, float, mini, help, settings)
+                assert_eq!(controls.len(), 12, "strip controls at {width}");
+                for widget in &controls {
+                    assert_eq!(widget.rect.height(), CONTROL,
+                               "one height at {width}: {:?}", widget.rect);
+                    assert_eq!(widget.rect.top(),
+                               (STRIP_HEIGHT - CONTROL) / 2.0,
+                               "one top edge at {width}: {:?}", widget.rect);
+                    assert!(widget.rect.left() >= INSET - 0.01
+                            && widget.rect.right() <= width - INSET + 0.01,
+                            "inside the strip at {width}: {:?}", widget.rect);
+                }
+                let width_of = |w: f32| controls.iter()
+                    .filter(|c| (c.rect.width() - w).abs() < 0.01).count();
+                assert_eq!(width_of(CONTROL), 6, "28x28 icon buttons");
+                assert_eq!(width_of(CHIP_WIDTH), 3, "84 px readout chips");
+                assert_eq!(width_of(MODE_WIDTH), 1, "the mode chip");
+                let mut sorted = controls.clone();
+                sorted.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+                for pair in sorted.windows(2) {
+                    assert!(pair[0].rect.right() <= pair[1].rect.left() + 0.01,
+                            "overlap at {width}: {:?}", pair);
+                }
+            });
+            assert_eq!(strip_rect, Rect::from_min_size(egui::Pos2::ZERO,
+                vec2(width, STRIP_HEIGHT)));
+            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
+            assert_eq!(STRIP_HEIGHT + RAIL_HEIGHT, 76.0);
+            assert_eq!(scope, Rect::from_min_max(pos2(0.0, STRIP_HEIGHT),
+                pos2(width, 640.0 - RAIL_HEIGHT)),
+                "the scope gets all but 76 px at {width}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_strip_cuts_the_readouts_and_keeps_its_buttons() {
+        let ctx = context();
+        let targets = targets();
+        let _ = ctx.run(input(560.0, 400.0), |ctx| {
+            let palette = crate::theme::palette("basalt");
+            let mut ids = Default::default();
+            let rect = strip_panel(&palette).show(ctx, |ui| {
+                strip(ui, &palette, &strip_model(&targets), &mut ids);
+            }).response.rect;
+            assert_eq!(rect.height(), STRIP_HEIGHT);
+            let squares: Vec<_> = widgets_in(ctx, rect).into_iter()
+                .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).collect();
+            assert_eq!(squares.len(), 6);
+            for widget in squares {
+                assert!(widget.rect.right() <= 560.0 - INSET + 0.01);
+                assert_eq!(widget.interact_rect, widget.rect, "not clipped");
+            }
+        });
     }
 
     #[test]
