@@ -53,7 +53,7 @@ pub(crate) fn data_font() -> FontId {
     FontId::monospace(12.5)
 }
 
-fn label_job(text: &str, color: Color32) -> LayoutJob {
+pub(crate) fn label_job(text: &str, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.append(&text.to_uppercase(), 0.0, label_format(color));
     job
@@ -245,6 +245,9 @@ pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
     let parse = spec.parse;
     let response = field.add(egui::DragValue::new(&mut shown)
         .range(spec.minimum..=spec.maximum)
+        // an f32 setting widened to f64 can sit a hair past its end
+        // (0.98f32 > 0.98): leave it, or every frame would "change" it
+        .clamp_existing_to_range(false)
         .speed(spec.drag_speed)
         .custom_formatter(move |v, _| display(v))
         .custom_parser(parse))
@@ -273,6 +276,25 @@ pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
     ChipOutput { changed, editing }
 }
 
+/// The chip while its quantity is automatic: the label, then `AUTO` in
+/// `ink_2`; no drag, no wheel. The caller decides what a click means.
+pub(crate) fn auto_chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
+                        tooltip: &str) -> Response {
+    let label = ui.painter().layout_job(label_job(spec.label, palette.ink_2));
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(CHIP_WIDTH, CONTROL), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(
+        egui::WidgetType::Button, ui.is_enabled(), format!("{} AUTO", spec.label)));
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, 0.0, palette.surface_2);
+        ui.painter().text(pos2(rect.right() - CHIP_PAD, rect.center().y),
+            Align2::RIGHT_CENTER, "AUTO", data_font(), palette.ink_2);
+        chip_dress(ui, palette, rect, label, response.hovered());
+        focus_ring(ui, palette, rect, &response);
+    }
+    response.on_hover_text(tooltip)
+}
+
 /// The chip's label at its left and its hover frame.
 fn chip_dress(ui: &Ui, palette: &Palette, rect: Rect,
               label: std::sync::Arc<egui::Galley>, hot: bool) {
@@ -283,6 +305,99 @@ fn chip_dress(ui: &Ui, palette: &Palette, rect: Rect,
         ui.painter().rect_stroke(rect, 0.0,
             Stroke::new(1.0, palette.line_strong), StrokeKind::Inside);
     }
+}
+
+/// The three readouts of the strip (item 24): the 100 px slider tracks
+/// that stood there are gone; settings keep their sliders.
+pub(crate) const GAIN: ChipSpec = ChipSpec {
+    label: "Gain",
+    minimum: crate::protocol::GAIN_MIN,
+    maximum: crate::protocol::GAIN_MAX,
+    logarithmic: true,
+    scroll_step: 0.0,
+    drag_speed: 0.02,
+    // two decimals below ×10, one above, so the chip stays 84 wide
+    display: |v| if v < 9.995 { format!("×{v:.2}") } else { format!("×{v:.1}") },
+    parse: parse_plain,
+    tooltip: "Deflection scale — ×1 is unity; also mouse scroll over the scope",
+};
+
+pub(crate) const GLOW: ChipSpec = ChipSpec {
+    label: "Glow",
+    minimum: 0.0,
+    maximum: 0.98,
+    logarithmic: false,
+    scroll_step: 0.02,
+    drag_speed: 0.005,
+    display: |v| format!("{:.0} %", v * 100.0),
+    parse: parse_percent,
+    tooltip: "Phosphor persistence — how long trails linger",
+};
+
+pub(crate) const BEAM: ChipSpec = ChipSpec {
+    label: "Beam",
+    minimum: 1.0,
+    maximum: 30.0,
+    logarithmic: false,
+    scroll_step: 1.0,
+    drag_speed: 0.1,
+    display: |v| format!("×{v:.0}"),
+    parse: parse_plain,
+    tooltip: "Beam brightness budget — higher keeps fast strokes visible",
+};
+
+/// The values the three readout chips show.
+pub(crate) struct Readouts {
+    /// the gain in use (the automatic one while `auto_gain`)
+    pub gain: f32,
+    pub auto_gain: bool,
+    pub glow: f32,
+    pub beam: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ReadoutEvent {
+    Gain(f32),
+    /// a click on `GAIN AUTO`
+    AutoGainOff,
+    Glow(f32),
+    Beam(f32),
+}
+
+/// GAIN, GLOW, BEAM side by side, 4 px apart.
+pub(crate) fn readout_chips(ui: &mut Ui, palette: &Palette, values: &Readouts,
+                            text_ids: &mut std::collections::HashSet<Id>)
+                            -> Vec<ReadoutEvent> {
+    let mut events = Vec::new();
+    ui.spacing_mut().item_spacing.x = ITEM_GAP;
+    if values.auto_gain {
+        if auto_chip(ui, palette, &GAIN,
+            "Auto gain is on: the trace is sized to the signal's peak.\n\
+             Click to set the gain by hand.").clicked()
+        {
+            events.push(ReadoutEvent::AutoGainOff);
+        }
+    } else {
+        let mut gain = values.gain as f64;
+        let output = chip(ui, palette, &GAIN, &mut gain);
+        if output.changed {
+            events.push(ReadoutEvent::Gain(gain as f32));
+        }
+        text_ids.extend(output.editing);
+    }
+    let mut glow = values.glow as f64;
+    let output = chip(ui, palette, &GLOW, &mut glow);
+    if output.changed {
+        events.push(ReadoutEvent::Glow(glow as f32));
+    }
+    text_ids.extend(output.editing);
+    let mut beam = values.beam as f64;
+    let output = chip(ui, palette, &BEAM, &mut beam);
+    if output.changed {
+        events.push(ReadoutEvent::Beam(beam as f32));
+    }
+    text_ids.extend(output.editing);
+    events
 }
 
 /// The track volume chip on the rail.
@@ -605,7 +720,73 @@ mod tests {
     }
 
     #[test]
+    fn readout_chips_are_84_by_28_and_say_auto_while_gain_is_automatic() {
+        let ctx = context();
+        for auto_gain in [false, true] {
+            let _ = ctx.run(input(980.0, 640.0), |ctx| {
+                let palette = crate::theme::palette("blossom-dark");
+                let values = Readouts { gain: 19.7, auto_gain, glow: 0.98,
+                                        beam: 30.0 };
+                let mut ids = Default::default();
+                let area = egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        assert!(readout_chips(ui, &palette, &values, &mut ids)
+                            .is_empty());
+                    }).response.rect
+                }).inner;
+                let chips: Vec<_> = widgets_in(ctx, area).into_iter()
+                    .filter(|w| w.sense.senses_click()).collect();
+                assert_eq!(chips.len(), 3);
+                for widget in &chips {
+                    assert_eq!(widget.rect.size(), vec2(CHIP_WIDTH, CONTROL));
+                    assert_eq!(widget.rect.top(), chips[0].rect.top());
+                }
+            });
+        }
+        // the widest readouts still fit beside their labels
+        for (spec, value) in [(&GAIN, 19.99), (&GAIN, 9.999), (&GLOW, 0.98),
+                              (&BEAM, 30.0)] {
+            assert!((spec.display)(value).chars().count() <= 5,
+                    "{} {}", spec.label, (spec.display)(value));
+        }
+    }
+
+    #[test]
+    fn a_click_on_gain_auto_hands_the_gain_back() {
+        let ctx = context();
+        let palette = crate::theme::palette("basalt");
+        let values = Readouts { gain: 2.0, auto_gain: true, glow: 0.5,
+                                beam: 8.0 };
+        let frame = |events: Vec<egui::Event>| {
+            let mut raw = input(980.0, 640.0);
+            raw.events = events;
+            let mut out = Vec::new();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE)
+                    .show(ctx, |ui| ui.horizontal(|ui| {
+                        out = readout_chips(ui, &palette, &values,
+                                            &mut Default::default());
+                    }));
+            });
+            out
+        };
+        assert!(frame(vec![]).is_empty());
+        // the first chip starts at the panel's corner
+        let at = pos2(CHIP_WIDTH / 2.0, CONTROL / 2.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at, button: egui::PointerButton::Primary, pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![button(true)]);
+        assert_eq!(frame(vec![button(false)]), vec![ReadoutEvent::AutoGainOff]);
+    }
+
+    #[test]
     fn chips_step_by_the_wheel_inside_their_range() {
+        assert!((GAIN.scrolled(1.0, 1.0) - 1.08).abs() < 1e-9);
+        assert_eq!(GAIN.scrolled(19.0, 5.0), crate::protocol::GAIN_MAX);
+        assert_eq!(BEAM.scrolled(1.0, -3.0), 1.0);
         assert!((VOLUME.scrolled(0.5, 1.0) - 0.55).abs() < 1e-9);
         assert_eq!(VOLUME.scrolled(0.98, 2.0), 1.0);
         assert_eq!(VOLUME.scrolled(0.02, -1.0), 0.0);

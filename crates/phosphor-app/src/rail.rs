@@ -23,7 +23,6 @@ const HAIRLINE_HANDLE: egui::Vec2 = vec2(6.0, 14.0);
 pub(crate) struct Rail {
     min: f64,
     max: f64,
-    logarithmic: bool,
     /// 0 = continuous
     step: f64,
     /// None = the ui's `slider_width`
@@ -34,13 +33,8 @@ pub(crate) struct Rail {
 
 impl Rail {
     pub(crate) fn new(min: f64, max: f64) -> Self {
-        Self { min, max, logarithmic: false, step: 0.0, width: None,
+        Self { min, max, step: 0.0, width: None,
                hairline: false, top_edge: false }
-    }
-    /// A log track, so a wide range keeps fine control near its low end.
-    pub(crate) fn logarithmic(mut self, on: bool) -> Self {
-        self.logarithmic = on;
-        self
     }
     pub(crate) fn step(mut self, step: f64) -> Self {
         self.step = step;
@@ -63,10 +57,6 @@ impl Rail {
         self
     }
 
-    fn is_log(&self) -> bool {
-        self.logarithmic && self.min > 0.0
-    }
-
     /// Where `value` sits along the rail, 0..=1.
     pub(crate) fn position(&self, value: f64) -> f32 {
         if self.max.partial_cmp(&self.min)
@@ -75,23 +65,13 @@ impl Rail {
             return 0.0;
         }
         let value = value.clamp(self.min, self.max);
-        let t = if self.is_log() {
-            (value / self.min).ln() / (self.max / self.min).ln()
-        } else {
-            (value - self.min) / (self.max - self.min)
-        };
-        t as f32
+        ((value - self.min) / (self.max - self.min)) as f32
     }
 
     /// The value at `t` along the rail, snapped to the step.
     pub(crate) fn value_at(&self, t: f32) -> f64 {
         let t = t.clamp(0.0, 1.0) as f64;
-        let value = if self.is_log() {
-            self.min * (self.max / self.min).powf(t)
-        } else {
-            self.min + (self.max - self.min) * t
-        };
-        self.snap(value)
+        self.snap(self.min + (self.max - self.min) * t)
     }
 
     pub(crate) fn snap(&self, value: f64) -> f64 {
@@ -200,16 +180,6 @@ impl Rail {
         }
         response
     }
-
-    pub(crate) fn show_f32(self, ui: &mut Ui, palette: &Palette,
-                           value: &mut f32) -> Response {
-        let mut wide = *value as f64;
-        let response = self.show(ui, palette, &mut wide);
-        if response.changed() {
-            *value = wide as f32;
-        }
-        response
-    }
 }
 
 /// The settings form: the rail, its value box, its name.
@@ -250,19 +220,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn positions_and_values_agree_linear_log_and_stepped() {
+    fn positions_and_values_agree_linear_and_stepped() {
         let linear = Rail::new(0.0, 2.0);
         assert_eq!(linear.position(0.5), 0.25);
         assert_eq!(linear.value_at(0.25), 0.5);
         assert_eq!(linear.position(9.0), 1.0, "clamped");
-        // gain 0.1..20: x1 sits near the middle of a log rail, not at
-        // one twentieth of a linear one
-        let gain = Rail::new(0.1, 20.0).logarithmic(true);
-        let one = gain.position(1.0);
-        assert!((one - 0.4346).abs() < 0.001, "{one}");
-        assert!((gain.value_at(one) - 1.0).abs() < 1e-6);
-        // a log rail whose low end is 0 falls back to linear
-        assert_eq!(Rail::new(0.0, 4.0).logarithmic(true).position(1.0), 0.25);
         let stepped = Rail::new(0.3, 3.0).step(0.1);
         assert!((stepped.value_at(0.5) - 1.7).abs() < 1e-9,
                 "{}", stepped.value_at(0.5));

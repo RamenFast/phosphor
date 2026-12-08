@@ -102,9 +102,14 @@ impl Shell {
         let source_width = (ui.available_width() - 24.0).clamp(260.0, 360.0);
         ui.horizontal_wrapped(|ui| {
             control_group(ui, "acquisition", 150.0, |ui| {
-            if self.carved_toggle(ui, "⏻ LIVE", self.capture_on,
-                                  "Toggle audio capture (Space). \
-                                   Off = zero CPU.")
+            // a lamp toggle (design 3.6 kind 1): the lamp is the beam
+            // while capture is on
+            let beam = crate::theme::beam_ink(self.current_theme().beam_color);
+            if crate::controls::lamp_toggle(ui, &self.active_palette, beam,
+                    crate::controls::label_job("Live", egui::Color32::PLACEHOLDER),
+                    self.capture_on,
+                    "Toggle audio capture (Space). Off = zero CPU.")
+                .clicked()
             {
                 self.actions.push(if self.capture_on {
                     UiAction::CaptureOff
@@ -265,50 +270,25 @@ impl Shell {
         });
     }
 
-    /// The slider row (§4.4): Gain, Glow, Beam — scale + percent spin.
+    /// The readout row: GAIN, GLOW, BEAM as chips (design 3.6 kind 3,
+    /// item 24), then the settings pair.
     pub(crate) fn ui_sliders(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let auto_gain = self.settings.auto_gain;
-            let mut gain = if auto_gain { self.effective_gain } else { self.settings.gain };
+            let palette = self.active_palette;
+            let values = crate::controls::Readouts {
+                gain: if self.settings.auto_gain { self.effective_gain }
+                      else { self.settings.gain },
+                auto_gain: self.settings.auto_gain,
+                glow: self.settings.persistence,
+                beam: self.settings.beam_energy,
+            };
             let mut text_ids = std::mem::take(&mut self.text_focus_ids);
-            if data_slider(ui, &self.active_palette, SliderSpec {
-                name: if auto_gain { "Gain\nAUTO" } else { "Gain" },
-                minimum: crate::protocol::GAIN_MIN as f32,
-                maximum: crate::protocol::GAIN_MAX as f32,
-                logarithmic: true,
-                tooltip: "Deflection scale — ×1 is unity; also mouse \
-                          scroll over the scope",
-                enabled: !auto_gain,
-                display: |v| format!("×{v:.2}"),
-                drag_speed: 0.02,
-            }, &mut gain, &mut text_ids) {
-                self.settings.gain = gain;
-                self.actions.push(UiAction::SignalTuning);
-            }
-            let mut glow = self.settings.persistence;
-            if data_slider(ui, &self.active_palette, SliderSpec {
-                name: "Glow", minimum: 0.0, maximum: 0.98, logarithmic: false,
-                tooltip: "Phosphor persistence — how long trails linger",
-                enabled: true,
-                display: |v| format!("{:.0} %", v * 100.0),
-                drag_speed: 0.005,
-            }, &mut glow, &mut text_ids) {
-                self.settings.persistence = glow;
-                self.actions.push(UiAction::RenderTuning);
-            }
-            let mut beam = self.settings.beam_energy;
-            if data_slider(ui, &self.active_palette, SliderSpec {
-                name: "Beam", minimum: 1.0, maximum: 30.0, logarithmic: false,
-                tooltip: "Beam brightness budget — higher keeps fast \
-                          strokes visible",
-                enabled: true,
-                display: |v| format!("×{v:.0}"),
-                drag_speed: 0.1,
-            }, &mut beam, &mut text_ids) {
-                self.settings.beam_energy = beam;
-                self.actions.push(UiAction::SignalTuning);
-            }
+            let events = crate::controls::readout_chips(
+                ui, &palette, &values, &mut text_ids);
             self.text_focus_ids = text_ids;
+            for event in events {
+                self.apply_readout_event(event);
+            }
 
             // the settings pair rides the far right of THIS row so the
             // gear sits directly BELOW the toolbar's source icon (Ben:
@@ -327,6 +307,36 @@ impl Shell {
                     }
                 });
         });
+    }
+
+    /// What a readout chip did, applied as the old slider row did.
+    pub(crate) fn apply_readout_event(
+        &mut self, event: crate::controls::ReadoutEvent)
+    {
+        use crate::controls::ReadoutEvent;
+        match event {
+            ReadoutEvent::Gain(gain) => {
+                self.settings.gain = gain;
+                self.actions.push(UiAction::SignalTuning);
+            }
+            ReadoutEvent::AutoGainOff => {
+                // hand control back at the gain the trace is at now, so
+                // the picture does not jump
+                self.settings.auto_gain = false;
+                self.settings.gain = self.effective_gain.clamp(
+                    crate::protocol::GAIN_MIN as f32,
+                    crate::protocol::GAIN_MAX as f32);
+                self.actions.push(UiAction::SignalTuning);
+            }
+            ReadoutEvent::Glow(glow) => {
+                self.settings.persistence = glow;
+                self.actions.push(UiAction::RenderTuning);
+            }
+            ReadoutEvent::Beam(beam) => {
+                self.settings.beam_energy = beam;
+                self.actions.push(UiAction::SignalTuning);
+            }
+        }
     }
 
     /// The settings panel (§4.5) — two columns as a side panel; egui
@@ -1122,42 +1132,6 @@ impl Shell {
         }
     }
 
-    /// A carved, dimensional toggle for a PRIMARY control (Live, the
-    /// vacuums, transport play/pause) — the "stone" treatment. Lower-
-    /// tier controls stay flat (`ui.button`); depth encodes importance.
-    pub(crate) fn carved_toggle(&self, ui: &mut egui::Ui, label: &str,
-                                active: bool, tooltip: &str) -> bool {
-        let font = egui::FontId::monospace(13.0);
-        let galley = ui.painter().layout_no_wrap(
-            label.to_string(), font.clone(), self.active_palette.ink);
-        // the bevel's height (bevel_base), so a row of carved and
-        // bevelled controls has one top edge
-        let desired = egui::vec2(galley.size().x + 18.0,
-                                 galley.size().y + 8.0);
-        let (rect, response) =
-            ui.allocate_exact_size(desired, egui::Sense::click());
-        let pressed = response.is_pointer_button_down_on();
-        // ease the toggled-on face between stone and the accent tint;
-        // the bevel strokes stay instant (tactile). animation_time (0.12 s)
-        // sets the duration.
-        let face_mix = ui.ctx().animate_bool(response.id, active);
-        if ui.is_rect_visible(rect) {
-            self.active_palette.carve_with_face(
-                ui.painter(), rect, pressed, face_mix);
-            let text_color = crate::theme::lerp_ink(
-                self.active_palette.ink_2, self.active_palette.ink, face_mix);
-            ui.painter().text(
-                rect.center(), egui::Align2::CENTER_CENTER, label, font,
-                text_color);
-            if response.has_focus() {
-                ui.painter().rect_stroke(rect.shrink(2.0), 0.0,
-                    egui::Stroke::new(1.0, self.active_palette.accent),
-                    egui::StrokeKind::Inside);
-            }
-        }
-        response.on_hover_text(tooltip).clicked()
-    }
-
     /// The light-streams panel (issue #6): tick several running apps,
     /// fold them into ONE beam. The engine's mixer has been ready
     /// since wave 2 — this is its first surface.
@@ -1726,65 +1700,6 @@ fn section(ui: &mut egui::Ui, title: &str, quiet: egui::Color32)
         egui::RichText::new(title).monospace().small().color(quiet));
     ui.separator();
     response
-}
-
-/// v3's add_slider: [Label][Scale][percent spin][%] with two-way sync.
-/// The spin is text-capable: while it holds focus its id goes into the
-/// shell's text registry so typing digits never triggers shortcuts.
-struct SliderSpec<'a> {
-    name: &'a str,
-    minimum: f32,
-    maximum: f32,
-    /// log track so wide ranges (gain 0.1..20) keep fine control near x1
-    logarithmic: bool,
-    tooltip: &'a str,
-    enabled: bool,
-    /// real-unit readout ("×2.13", "71 %", "1.6 px") — the old opaque
-    /// percent spin never said what was happening (Ben's slider note)
-    display: fn(f32) -> String,
-    /// DragValue speed in value units per point of drag
-    drag_speed: f64,
-}
-
-fn data_slider(ui: &mut egui::Ui, palette: &crate::theme::Palette,
-               spec: SliderSpec, value: &mut f32,
-               text_ids: &mut std::collections::HashSet<egui::Id>)
-               -> bool {
-    let SliderSpec {
-        name, minimum, maximum, logarithmic, tooltip, enabled, display,
-        drag_speed,
-    } = spec;
-    let mut changed = false;
-    control_group(ui, name.trim_end_matches("\nAUTO"), 218.0, |ui| {
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.add_sized([40.0, 26.0], egui::Label::new(name).wrap());
-        changed |= crate::rail::Rail::new(minimum as f64, maximum as f64)
-            .logarithmic(logarithmic)
-            .width(100.0)
-            .show_f32(ui, palette, value)
-            .on_hover_text(tooltip)
-            .changed();
-        // the readout is DATA: mono, real units, still draggable and
-        // typeable (double-click) like the old spin
-        ui.scope(|ui| {
-            ui.style_mut().text_styles.insert(
-                egui::TextStyle::Button,
-                egui::FontId::monospace(12.5));
-            let spin = ui.add_sized([54.0, 26.0],
-                egui::DragValue::new(value)
-                    .range(minimum..=maximum)
-                    .speed(drag_speed)
-                    .custom_formatter(move |v, _| display(v as f32)));
-            if spin.has_focus() {
-                text_ids.insert(spin.id);
-            }
-            if spin.on_hover_text(tooltip.to_string()).changed() {
-                changed = true;
-            }
-        });
-    });
-    });
-    changed
 }
 
 /// Keep short-window chrome scrollable without trapping the panel at its old height.
