@@ -344,6 +344,35 @@ impl Shell {
             || self.transport_external_player().is_some()
     }
 
+    /// The scoped player's cover for the rail, as the track card has it
+    /// (Ben, 2026-12-08, scoping another player: "album art and alignment
+    /// of the controls is a little messed up in the ui"; the rail drew no
+    /// cover for a scoped player). Its client fetched the file;
+    /// it is decoded once per player and file, from the first track on,
+    /// not only on a change. A file that does not decode stays empty
+    /// until the file changes.
+    fn external_rail_art(&mut self, ctx: &egui::Context,
+                         player: &crate::mpris_client::ExternalPlayer)
+                         -> Option<egui::TextureId> {
+        let path = player.art_local.clone()?;
+        let key = (player.bus_name.clone(), path);
+        if self.rail_art.as_ref().map(|(held, _)| held) != Some(&key) {
+            let texture = std::fs::read(&key.1).ok()
+                .and_then(|bytes| image::load_from_memory(&bytes).ok())
+                .map(|decoded| {
+                    let thumb = decoded.thumbnail(96, 96).to_rgba8();
+                    let size = [thumb.width() as usize, thumb.height() as usize];
+                    ctx.load_texture("rail-art",
+                        egui::ColorImage::from_rgba_unmultiplied(size, &thumb),
+                        Default::default())
+                });
+            self.rail_art = Some((key, texture));
+        }
+        self.rail_art.as_ref()
+            .and_then(|(_, texture)| texture.as_ref())
+            .map(egui::TextureHandle::id)
+    }
+
     /// The rail (item 23): the loaded local track owns it, even while
     /// capture scopes an external player (BUGLOG #17); on an empty deck
     /// the linked external player gets the same rail, and stays
@@ -354,13 +383,14 @@ impl Shell {
         let beam = crate::theme::beam_ink(self.current_theme().beam_color);
         let mut text_ids = std::mem::take(&mut self.text_focus_ids);
         if let Some(player) = self.transport_external_player() {
+            let art = self.external_rail_art(ui.ctx(), &player);
             let title = player.title.clone()
                 .unwrap_or_else(|| player.identity.clone());
             let hover = format!(
                 "{title}\nThe beam is scoping {}, so the rail drives it (MPRIS)",
                 player.identity);
             let model = RailModel {
-                art: None,
+                art,
                 can_control: player.can_control,
                 playing: player.status == "Playing",
                 play_hover: "Play/pause",

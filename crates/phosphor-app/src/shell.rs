@@ -574,6 +574,9 @@ pub struct Shell {
     /// Ben's last-polish ask); set at flash time from the embedded
     /// cover (own tracks) or the client's cached fetch (external)
     pub(crate) overlay_art: Option<egui::TextureHandle>,
+    /// the scoped player's cover in the rail, keyed by its bus and the
+    /// file its client fetched (None inside: that file did not decode)
+    pub(crate) rail_art: Option<((String, std::path::PathBuf), Option<egui::TextureHandle>)>,
     pub(crate) player: crate::player::PlayerState,
     /// paths picked in the threaded native dialog
     file_dialog: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
@@ -844,6 +847,7 @@ impl Shell {
             postcard_dialog: None,
             cover_texture: None,
             overlay_art: None,
+            rail_art: None,
             player: Default::default(),
             file_dialog: None,
             konami_progress: 0,
