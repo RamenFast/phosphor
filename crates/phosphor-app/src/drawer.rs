@@ -360,36 +360,241 @@ pub(crate) struct SettingsView<'a> {
     pub out: DrawerOut,
 }
 
-/// The settings drawer, docked at the window's right, 320 wide.
-pub(crate) fn settings_drawer(ctx: &egui::Context, view: &mut SettingsView) {
-    egui::SidePanel::right("settings")
-        .resizable(false)
-        .exact_width(DRAWER_WIDTH)
-        .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
-        .show(ctx, |ui| view.show(ui));
+/// The settings body's inset from the drawer's edges: 12, but in a
+/// drawer as wide as a window narrower than 320 the insets give way
+/// first, so the rows keep their 296 whole.
+pub(crate) fn body_inset(drawer_width: f32) -> f32 {
+    ((drawer_width - FIELD_WIDTH) / 2.0).clamp(0.0, INSET)
+}
+
+/// The playlist drawer's width (design 3.1).
+pub(crate) const PLAYLIST_WIDTH: f32 = 280.0;
+
+/// Which side of the window a drawer lies on (design 3.1): settings and
+/// the manual on the right, the playlist on the left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Left,
+    Right,
+}
+
+/// Where a drawer lies over the scope (item 31): against its side,
+/// `width` wide but never wider than the window, and between the strip
+/// and the rail (the rail's 40 px only while the rail shows), so the
+/// three never share a pixel and the strip's own buttons stay in
+/// reach. `slide` 0..=1 is how far it has come in from its side.
+pub(crate) fn drawer_rect(window: Rect, side: Side, width: f32, rail: bool,
+                          slide: f32) -> Rect {
+    use crate::controls::{RAIL_HEIGHT, STRIP_HEIGHT};
+    let width = width.min(window.width());
+    let hidden = (1.0 - slide.clamp(0.0, 1.0)) * width;
+    let top = (window.top() + STRIP_HEIGHT).min(window.bottom());
+    let bottom = (window.bottom() - if rail { RAIL_HEIGHT } else { 0.0 }).max(top);
+    let left = match side {
+        Side::Left => window.left() - hidden,
+        Side::Right => window.right() - width + hidden,
+    };
+    Rect::from_min_max(pos2(left, top), pos2(left + width, bottom))
+}
+
+/// Which drawers stay open this frame. Two drawers never lie on each
+/// other: when the window is narrower than both side by side, the one
+/// that was already open gives way to the one just opened (or, both
+/// new, the playlist gives way). (left, right) now, and last frame.
+pub(crate) fn drawers_that_fit(window_width: f32, open: (bool, bool),
+                               were: (bool, bool)) -> (bool, bool) {
+    let (left, right) = open;
+    if !(left && right) || window_width >= PLAYLIST_WIDTH + DRAWER_WIDTH {
+        return open;
+    }
+    match were {
+        (true, false) => (false, true),
+        (false, true) => (true, false),
+        _ => (false, true),
+    }
+}
+
+/// Where a drawer is drawn and what it is filled with: the chrome's
+/// sheet (design 3.2).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sheet {
+    pub rect: Rect,
+    pub side: Side,
+    pub fill: Color32,
+}
+
+/// A drawer as an `egui::Area` over the scope (item 31): `sheet.rect`
+/// filled, a hairline on its inner edge, `add_contents` inside it. The
+/// area is exactly the rect, so it takes the pointer there and nowhere
+/// else, and the scope under it keeps its size.
+pub(crate) fn drawer_area<R>(ctx: &egui::Context, id: &'static str, sheet: Sheet,
+                             palette: &Palette,
+                             add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = sheet.rect;
+    egui::Area::new(Id::new(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(rect.min)
+        .movable(false)
+        .default_size(rect.size())
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let clip = rect.intersect(ctx.content_rect());
+            ui.set_clip_rect(clip);
+            ui.painter().rect_filled(rect, 0.0, sheet.fill);
+            let edge = match sheet.side {
+                Side::Left => rect.right() - 0.5,
+                Side::Right => rect.left() + 0.5,
+            };
+            ui.painter().vline(edge, rect.y_range(),
+                               Stroke::new(1.0, palette.line_strong));
+            let inner = ui.scope_builder(UiBuilder::new().id_salt(id).max_rect(rect),
+                                         add_contents).inner;
+            ui.expand_to_include_rect(rect);
+            inner
+        }).inner
+}
+
+/// The settings drawer: the right drawer's sheet with the settings in
+/// it.
+pub(crate) fn settings_drawer(ctx: &egui::Context, view: &mut SettingsView,
+                              sheet: Sheet) {
+    let palette = view.palette;
+    drawer_area(ctx, "settings", sheet, &palette, |ui| view.show(ui));
+}
+
+/// The drawer's head (design 3.10): its title in the title style and
+/// one close icon button. True when the close button was clicked.
+pub(crate) fn drawer_head(ui: &mut Ui, palette: &Palette, title: &str,
+                          width: f32) -> bool {
+    let (head, _) = ui.allocate_exact_size(vec2(width, HEAD_HEIGHT), Sense::hover());
+    let close = Rect::from_center_size(
+        pos2(head.right() - CONTROL / 2.0, head.center().y), vec2(CONTROL, CONTROL));
+    let title = ui.painter().layout_job(one_line(title,
+        FontId::new(16.0, FontFamily::Name("plex-medium".into())), palette.ink,
+        close.left() - ITEM_GAP - head.left()));
+    ui.painter().galley(pos2(head.left(), head.center().y - title.size().y / 2.0),
+                        title, palette.ink);
+    icon_button(&mut ui.new_child(UiBuilder::new().max_rect(close)),
+                palette, icon::X, false, "Close").clicked()
+}
+
+/// Kind 4, the list row (design 3.6, item 21): the list's full width,
+/// 28 high, the label 10 px in; hover fills the row toward the accent;
+/// the current row wears a 2 px accent bar at its left edge.
+pub(crate) fn list_row(ui: &mut Ui, palette: &Palette, label: &str,
+                       current: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), CONTROL), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::SelectableLabel, true, current, label));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(rect, 0.0,
+                                lerp_ink(palette.surface_2, palette.accent, 0.14));
+        }
+        if current {
+            painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
+                                0.0, palette.accent);
+        }
+        let galley = painter.layout_job(one_line(label, body_font(), palette.ink,
+                                                 rect.width() - 20.0));
+        painter.galley(pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+                       galley, palette.ink);
+    }
+    response
+}
+
+/// What the playlist drawer shows.
+pub(crate) struct PlaylistModel<'a> {
+    /// each track's title (from its tags where known, else its file
+    /// name) and whether it is the one loaded
+    pub rows: &'a [(String, bool)],
+    /// the loaded file can be sent as a signal postcard
+    pub postcard: bool,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct PlaylistOut {
+    pub closed: bool,
+    pub play: Option<usize>,
+    pub postcard: bool,
+}
+
+/// The playlist drawer (item 31): its head, the tracks as list rows,
+/// and `Export signal postcard…` at its foot while it applies.
+pub(crate) fn playlist_drawer(ctx: &egui::Context, palette: &Palette,
+                              model: &PlaylistModel, sheet: Sheet) -> PlaylistOut {
+    drawer_area(ctx, "playlist", sheet, palette, |ui| {
+        let mut out = PlaylistOut::default();
+        let area = ui.max_rect();
+        let inset = INSET.min(area.width() / 4.0);
+        let head = Rect::from_min_max(pos2(area.left() + inset, area.top()),
+                                      pos2(area.right() - inset, area.top() + HEAD_HEIGHT));
+        let mut head_ui = ui.new_child(UiBuilder::new().max_rect(head));
+        out.closed = drawer_head(&mut head_ui, palette, "Playlist", head.width());
+        let foot_height = if model.postcard { CONTROL + 2.0 * ITEM_GAP + 1.0 } else { 0.0 };
+        let list = Rect::from_min_max(pos2(area.left(), head.bottom()),
+                                      pos2(area.right(), area.bottom() - foot_height));
+        let mut list_ui = ui.new_child(UiBuilder::new().id_salt("playlist-rows")
+            .max_rect(list).layout(Layout::top_down(Align::Min)));
+        list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
+        list_ui.painter().hline(list.x_range(), list.top() + 0.5,
+                                Stroke::new(1.0, palette.line));
+        egui::ScrollArea::vertical().auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource { drag: false,
+                                                             ..Default::default() })
+            .show(&mut list_ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+                if model.rows.is_empty() {
+                    ui.add_space(ITEM_GAP);
+                    let (rect, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), CONTROL), Sense::hover());
+                    let galley = ui.painter().layout_job(one_line(
+                        "No tracks. Open a file (O).", body_font(), palette.ink_2,
+                        rect.width() - 20.0));
+                    ui.painter().galley(pos2(rect.left() + 10.0,
+                        rect.center().y - galley.size().y / 2.0), galley, palette.ink_2);
+                }
+                for (index, (title, current)) in model.rows.iter().enumerate() {
+                    if list_row(ui, palette, title, *current).clicked() {
+                        out.play = Some(index);
+                    }
+                }
+            });
+        if model.postcard {
+            let foot = Rect::from_min_max(pos2(area.left(), list.bottom()), area.max);
+            ui.painter().hline(foot.x_range(), foot.top() + 0.5,
+                               Stroke::new(1.0, palette.line));
+            let row = Rect::from_min_size(pos2(foot.left(), foot.top() + 1.0 + ITEM_GAP),
+                                          vec2(foot.width(), CONTROL));
+            let mut foot_ui = ui.new_child(UiBuilder::new().id_salt("playlist-foot")
+                .max_rect(row).layout(Layout::top_down(Align::Min)));
+            if list_row(&mut foot_ui, palette, "Export signal postcard…", false)
+                .on_hover_text("Send the loaded track as a .phos postcard: the \
+                                trace a friend can drop on their Phosphor")
+                .clicked()
+            {
+                out.postcard = true;
+            }
+        }
+        out
+    })
 }
 
 impl SettingsView<'_> {
     /// The head, then the rows, `INSET` in from the drawer's sides.
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
-        let body = Rect::from_min_max(pos2(area.left() + INSET, area.top()),
-                                      pos2(area.right() - INSET, area.bottom()));
+        let inset = body_inset(area.width());
+        let body = Rect::from_min_max(pos2(area.left() + inset, area.top()),
+                                      pos2(area.right() - inset, area.bottom()));
         let mut ui = ui.new_child(UiBuilder::new().id_salt("settings-body")
             .max_rect(body).layout(Layout::top_down(Align::Min)));
         let palette = self.palette;
-        let (head, _) = ui.allocate_exact_size(vec2(FIELD_WIDTH, HEAD_HEIGHT),
-                                               Sense::hover());
-        let title = ui.painter().layout_no_wrap(
-            "Settings".into(), FontId::new(16.0, FontFamily::Name("plex-medium".into())),
-            palette.ink);
-        ui.painter().galley(pos2(head.left(), head.center().y - title.size().y / 2.0),
-                            title, palette.ink);
-        let close = Rect::from_center_size(
-            pos2(head.right() - CONTROL / 2.0, head.center().y),
-            vec2(CONTROL, CONTROL));
-        if icon_button(&mut ui.new_child(UiBuilder::new().max_rect(close)),
-                       &palette, icon::X, false, "Close").clicked() {
+        if drawer_head(&mut ui, &palette, "Settings", FIELD_WIDTH) {
             self.out.closed = true;
         }
         egui::ScrollArea::vertical().auto_shrink([false, false])
@@ -1160,7 +1365,9 @@ pub(crate) mod tests {
                               -> Vec<egui::WidgetRect> {
         ctx.viewport(|viewport| viewport.this_pass.widgets.layers()
             .flat_map(|(_, widgets)| widgets.iter())
-            .filter(|w| area.contains_rect(w.rect)
+            // the drawer's own area senses a click (it keeps the press
+            // from the scope under it); it is not one of its controls
+            .filter(|w| area.contains_rect(w.rect) && w.rect != area
                 && (w.sense.senses_click() || w.sense.senses_drag()))
             .cloned().collect())
     }
@@ -1178,6 +1385,8 @@ pub(crate) mod tests {
         pub output: egui::FullOutput,
         pub out: DrawerOut,
         pub actions: Vec<UiAction>,
+        /// the scope's rect under the drawer (the central panel's)
+        pub scope: Rect,
     }
 
     /// The gain auto gain has chosen in these tests.
@@ -1204,18 +1413,19 @@ pub(crate) mod tests {
         };
         let mut scope = Rect::NOTHING;
         let output = ctx.run(raw, |ctx| {
-            settings_drawer(ctx, &mut view);
+            let window = ctx.content_rect();
+            let sheet = Sheet {
+                rect: drawer_rect(window, Side::Right, DRAWER_WIDTH, false, 1.0),
+                side: Side::Right, fill: view.palette.surface,
+            };
+            settings_drawer(ctx, &mut view, sheet);
             egui::CentralPanel::default().frame(egui::Frame::NONE)
                 .show(ctx, |ui| scope = ui.max_rect());
         });
         let drawer = ctx.memory(|memory| memory.area_rect(Id::new("settings")))
-            .unwrap_or_else(|| {
-                // a docked panel is a layer of its own, not an area
-                let screen = ctx.content_rect();
-                Rect::from_min_max(pos2(scope.right(), screen.top()), screen.max)
-            });
+            .expect("the settings drawer is an area over the scope");
         Frame {
-            drawer, controls: controls_in(ctx, drawer), output,
+            drawer, scope, controls: controls_in(ctx, drawer), output,
             out: std::mem::take(&mut view.out),
             actions: std::mem::take(&mut view.actions),
         }
@@ -1250,7 +1460,7 @@ pub(crate) mod tests {
 
     /// The labels painted at the label column's x, top to bottom.
     pub(crate) fn labels(frame: &Frame) -> Vec<(String, Rect)> {
-        let left = frame.drawer.left() + INSET;
+        let left = frame.drawer.left() + body_inset(frame.drawer.width());
         let mut found: Vec<_> = painted_text(&frame.output).into_iter()
             .filter(|t| (t.rect.left() - left).abs() < 0.5
                 && frame.drawer.contains_rect(t.rect)
@@ -1491,12 +1701,13 @@ pub(crate) mod tests {
     #[test]
     fn gain_glow_and_beam_are_in_the_drawer_at_every_width() {
         let ctx = context();
-        for width in [1600.0, 1100.0, 800.0, 520.0] {
+        for width in [1600.0, 1100.0, 800.0, 520.0, 316.0] {
             let mut settings = Settings::default();
             let frame = settled_settings(&ctx, input(width, 1600.0), &mut settings);
             let found = labels(&frame);
             for name in ["Gain", "Glow", "Beam energy"] {
-                assert!(found.iter().any(|(t, _)| t == name), "{name} at {width}");
+                assert!(found.iter().any(|(t, _)| t == name),
+                        "{name} at {width}: {found:?} in {:?}", frame.drawer);
             }
         }
         let mut settings = Settings::default();
@@ -1547,5 +1758,263 @@ pub(crate) mod tests {
         assert!((foot.rect.top() - last - FOOT_GAP).abs() < 0.5,
                 "12 under the last row: {} {last}", foot.rect.top());
         assert!(foot.rect.height() < 16.0, "label style, 11 px: {:?}", foot.rect);
+    }
+
+    /// One pass of the window with the drawers asked for, over a central
+    /// panel standing for the scope.
+    pub(crate) struct Drawers {
+        pub scope: Rect,
+        pub settings: Option<Rect>,
+        pub playlist: Option<Rect>,
+        pub output: egui::FullOutput,
+        pub out: PlaylistOut,
+    }
+
+    pub(crate) fn drawers_frame(ctx: &egui::Context, raw: egui::RawInput,
+                                settings_open: bool,
+                                playlist: Option<&PlaylistModel>, rail: bool)
+                                -> Drawers {
+        let mut settings = Settings::default();
+        let mut ids = HashSet::new();
+        let mut prompt = None;
+        let kits: [PathBuf; 0] = [];
+        let palette = crate::theme::palette("blossom-dark");
+        let mut view = SettingsView {
+            settings: &mut settings, palette, actions: Vec::new(),
+            text_ids: &mut ids, epilepsy_prompt: &mut prompt, can_undo: false,
+            can_redo: false, kits: &kits, effective_gain: EFFECTIVE,
+            float_available: true, out: DrawerOut::default(),
+        };
+        let mut scope = Rect::NOTHING;
+        let mut out = PlaylistOut::default();
+        let output = ctx.run(raw, |ctx| {
+            let window = ctx.content_rect();
+            if settings_open {
+                let rect = drawer_rect(window, Side::Right, DRAWER_WIDTH, rail, 1.0);
+                settings_drawer(ctx, &mut view,
+                                Sheet { rect, side: Side::Right, fill: palette.surface });
+            }
+            if let Some(model) = playlist {
+                let rect = drawer_rect(window, Side::Left, PLAYLIST_WIDTH, rail, 1.0);
+                out = playlist_drawer(ctx, &palette, model,
+                                      Sheet { rect, side: Side::Left, fill: palette.surface });
+            }
+            egui::CentralPanel::default().frame(egui::Frame::NONE)
+                .show(ctx, |ui| scope = ui.max_rect());
+        });
+        let area = |id: &str, shown: bool| shown.then(|| {
+            ctx.memory(|memory| memory.area_rect(Id::new(id)))
+        }).flatten();
+        Drawers {
+            scope, settings: area("settings", settings_open),
+            playlist: area("playlist", playlist.is_some()), output, out,
+        }
+    }
+
+    const ROWS: [(&str, bool); 3] = [("Galore", false), ("second take.flac", true),
+                                     ("A title long enough to be cut at the drawer's edge \
+                                       before it reaches the other side", false)];
+
+    fn rows() -> Vec<(String, bool)> {
+        ROWS.iter().map(|(t, c)| (t.to_string(), *c)).collect()
+    }
+
+    /// Item 31: the drawers lie over the scope. At every width, with
+    /// either drawer, both or none, the scope is the whole window; each
+    /// drawer stands against its side between the strip and the rail,
+    /// as wide as the design says or as the window, never wider, and
+    /// the two never share a pixel with each other or with the bars.
+    #[test]
+    fn a_drawer_lies_over_the_scope_and_never_moves_it() {
+        let rows = rows();
+        let model = PlaylistModel { rows: &rows, postcard: true };
+        for width in [1100.0, 800.0, 520.0, 316.0] {
+            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.0));
+            let mut cases = vec![(false, false), (true, false), (false, true)];
+            if width >= PLAYLIST_WIDTH + DRAWER_WIDTH {
+                cases.push((true, true));
+            }
+            for (settings, playlist) in cases {
+                for rail in [true, false] {
+                    let ctx = context();
+                    let mut frame = drawers_frame(&ctx, input(width, 600.0), settings,
+                                                  playlist.then_some(&model), rail);
+                    for _ in 0..2 {
+                        frame = drawers_frame(&ctx, input(width, 600.0), settings,
+                                              playlist.then_some(&model), rail);
+                    }
+                    let case = format!("{width} settings {settings} playlist {playlist} \
+                                        rail {rail}");
+                    assert_eq!(frame.scope, window, "the scope is the window: {case}");
+                    assert_eq!((frame.settings.is_some(), frame.playlist.is_some()),
+                               (settings, playlist), "the drawers are areas: {case}");
+                    let bottom = 600.0 - if rail { 40.0 } else { 0.0 };
+                    let strip = crate::controls::strip_bar(window);
+                    let bar = crate::controls::rail_bar(window);
+                    if let Some(rect) = frame.settings {
+                        let expect = Rect::from_min_max(
+                            pos2(width - DRAWER_WIDTH.min(width), 36.0), pos2(width, bottom));
+                        assert_eq!(rect, expect, "settings: {case}");
+                    }
+                    if let Some(rect) = frame.playlist {
+                        let expect = Rect::from_min_max(
+                            pos2(0.0, 36.0), pos2(PLAYLIST_WIDTH.min(width), bottom));
+                        assert_eq!(rect, expect, "playlist: {case}");
+                    }
+                    for rect in frame.settings.iter().chain(&frame.playlist) {
+                        assert!(rect.width() <= width, "{case}");
+                        assert!(!overlap(*rect, strip), "under the strip: {case}");
+                        assert!(!rail || !overlap(*rect, bar), "under the rail: {case}");
+                    }
+                    if let (Some(a), Some(b)) = (frame.settings, frame.playlist) {
+                        assert!(!overlap(a, b), "the drawers apart: {case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Item 31: a drawer comes in from its own side; at 0 it is wholly
+    /// out of the window, half of it shows at 0.5.
+    #[test]
+    fn a_drawer_slides_in_from_its_side() {
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 600.0));
+        let right = |slide| drawer_rect(window, Side::Right, DRAWER_WIDTH, true, slide);
+        let left = |slide| drawer_rect(window, Side::Left, PLAYLIST_WIDTH, true, slide);
+        assert_eq!(right(0.0).left(), 1100.0);
+        assert_eq!(right(0.5).left(), 1100.0 - 160.0);
+        assert_eq!(right(1.0).left(), 1100.0 - 320.0);
+        assert_eq!(left(0.0).right(), 0.0);
+        assert_eq!(left(0.5).right(), 140.0);
+        assert_eq!(left(1.0).right(), 280.0);
+        for slide in [0.0, 0.5, 1.0] {
+            assert_eq!(right(slide).width(), 320.0);
+            assert_eq!(left(slide).width(), 280.0);
+        }
+    }
+
+    /// Item 31: when the window is narrower than both drawers side by
+    /// side (600), the one opened last stays; wide enough, both stay.
+    #[test]
+    fn the_drawer_opened_last_stays_when_both_do_not_fit() {
+        let both = (true, true);
+        assert_eq!(drawers_that_fit(600.0, both, (true, false)), both);
+        assert_eq!(drawers_that_fit(599.0, both, (true, false)), (false, true));
+        assert_eq!(drawers_that_fit(599.0, both, (false, true)), (true, false));
+        // the window narrowed under two open drawers: the playlist goes
+        assert_eq!(drawers_that_fit(599.0, both, both), (false, true));
+        assert_eq!(drawers_that_fit(316.0, (true, false), (false, false)), (true, false));
+        assert_eq!(drawers_that_fit(316.0, (false, true), (false, false)), (false, true));
+    }
+
+    /// The painted rects of one fill colour, in paint order.
+    fn filled(output: &egui::FullOutput, fill: Color32) -> Vec<Rect> {
+        output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if shape.fill == fill => Some(shape.rect),
+            _ => None,
+        }).collect()
+    }
+
+    /// Item 31 and item 21: the playlist drawer's head, its tracks as
+    /// list rows 28 apart and cut whole at its edge, a 2 px accent bar
+    /// on the loaded track's row and nowhere else, `Export signal
+    /// postcard…` at its foot while it applies; a click plays a row or
+    /// asks for the postcard, and no two of its controls share a pixel.
+    #[test]
+    fn the_playlist_drawer_names_bars_and_carries_the_postcard() {
+        let rows = rows();
+        let model = PlaylistModel { rows: &rows, postcard: true };
+        let ctx = context();
+        for _ in 0..2 {
+            drawers_frame(&ctx, input(1100.0, 600.0), false, Some(&model), true);
+        }
+        let frame = drawers_frame(&ctx, input(1100.0, 600.0), false, Some(&model), true);
+        let drawer = frame.playlist.unwrap();
+        let texts = painted_text(&frame.output);
+        let find = |name: &str| texts.iter().find(|t| t.text.starts_with(name)
+                && drawer.contains_rect(t.rect))
+            .unwrap_or_else(|| panic!("`{name}` in the drawer"));
+        let title = find("Playlist");
+        assert!(title.rect.top() < drawer.top() + HEAD_HEIGHT);
+        let first = find("Galore");
+        let second = find("second take.flac");
+        let third = find("A title long");
+        assert!((second.rect.center().y - first.rect.center().y - CONTROL).abs() < 0.5,
+                "rows 28 apart: {:?} {:?}", first.rect, second.rect);
+        assert!(third.elided && third.text.ends_with('…'), "{}", third.text);
+        for text in texts.iter().filter(|t| drawer.contains_rect(t.rect)) {
+            assert!(text.clip.expand(0.5).contains_rect(text.rect),
+                    "`{}` cut by its clip: {:?} in {:?}", text.text, text.rect, text.clip);
+            assert!(text.rect.right() <= drawer.right(), "`{}`", text.text);
+        }
+        let palette = crate::theme::palette("blossom-dark");
+        let bars = filled(&frame.output, palette.accent);
+        assert_eq!(bars.len(), 1, "one bar: {bars:?}");
+        assert_eq!(bars[0].width(), 2.0);
+        assert_eq!(bars[0].height(), CONTROL);
+        assert_eq!(bars[0].left(), drawer.left());
+        assert!((bars[0].center().y - second.rect.center().y).abs() < 1.0);
+        let foot = find("Export signal postcard…");
+        assert!(foot.rect.bottom() <= drawer.bottom()
+                && foot.rect.top() >= drawer.bottom() - ITEM_GAP - CONTROL - 1.0,
+                "at the foot: {:?} in {drawer:?}", foot.rect);
+        let controls = controls_in(&ctx, drawer);
+        for (i, a) in controls.iter().enumerate() {
+            for b in &controls[i + 1..] {
+                assert!(!overlap(a.rect, b.rect), "{:?} and {:?} share pixels", a.rect, b.rect);
+            }
+        }
+        let click = |at: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at, button: egui::PointerButton::Primary, pressed,
+                modifiers: Default::default(),
+            };
+            let mut out = PlaylistOut::default();
+            for events in [vec![egui::Event::PointerMoved(at)], vec![press(true)],
+                           vec![press(false)]] {
+                let mut raw = input(1100.0, 600.0);
+                raw.events = events;
+                out = drawers_frame(&ctx, raw, false, Some(&model), true).out;
+            }
+            out
+        };
+        assert_eq!(click(first.rect.center()).play, Some(0));
+        assert_eq!(click(third.rect.center()).play, Some(2));
+        assert!(click(foot.rect.center()).postcard);
+        // no loaded file to send: no foot
+        let model = PlaylistModel { rows: &rows, postcard: false };
+        let frame = drawers_frame(&ctx, input(1100.0, 600.0), false, Some(&model), true);
+        assert!(!painted_text(&frame.output).iter()
+            .any(|t| t.text.starts_with("Export signal")));
+    }
+
+    /// Item 31: in a window narrower than the drawer the settings fill
+    /// the window and every row still reads whole inside its clip, no
+    /// two controls sharing a pixel.
+    #[test]
+    fn settings_read_whole_in_a_narrow_window() {
+        for width in [520.0, 316.0] {
+            let ctx = context();
+            let mut settings = every_row();
+            let frame = settled_settings(&ctx, input(width, 1600.0), &mut settings);
+            assert_eq!(frame.drawer.width(), DRAWER_WIDTH.min(width));
+            assert_eq!(frame.drawer.right(), width);
+            assert_eq!(frame.scope.width(), width, "the scope is the window");
+            for text in painted_text(&frame.output).iter()
+                .filter(|t| frame.drawer.intersects(t.rect))
+            {
+                assert!(text.clip.expand(0.5).contains_rect(text.rect),
+                        "`{}` cut by its clip at {width}: {:?} in {:?}",
+                        text.text, text.rect, text.clip);
+                assert!(frame.drawer.expand(0.5).contains_rect(text.rect),
+                        "`{}` past the drawer at {width}", text.text);
+            }
+            for (i, a) in frame.controls.iter().enumerate() {
+                for b in &frame.controls[i + 1..] {
+                    assert!(!overlap(a.rect, b.rect), "{width}: {:?} and {:?}",
+                            a.rect, b.rect);
+                }
+            }
+        }
     }
 }

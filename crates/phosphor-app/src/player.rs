@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::shell::{Shell, UiAction};
-use egui_phosphor::regular as icon;
 
 /// v3 AUDIO_FILE_EXTENSIONS, verbatim (13 entries).
 pub const AUDIO_FILE_EXTENSIONS: [&str; 13] = [
@@ -46,6 +45,9 @@ pub struct PlayerState {
     /// the loaded track's tags, read when it started (the rail's
     /// `title — artist`; the filename stands in until they arrive)
     pub track_tags: Option<TrackTags>,
+    /// every title the tags have given this session, by file: the
+    /// playlist drawer names a track by it where it is known
+    pub known_titles: std::collections::HashMap<PathBuf, String>,
     // now-playing overlay animation (v3 constants)
     overlay_title: String,
     overlay_subtitle: Option<String>,
@@ -75,6 +77,7 @@ impl Default for PlayerState {
             drag_position: None,
             panel_open: false,
             track_tags: None,
+            known_titles: Default::default(),
             overlay_title: String::new(),
             overlay_subtitle: None,
             overlay_phase: OverlayPhase::Off,
@@ -156,6 +159,33 @@ impl PlayerState {
             self.overlay_title.clone()
         };
         Some((title, self.overlay_subtitle.clone()))
+    }
+
+    /// A track's name in the playlist: its title from its tags where
+    /// they have been read this session, else its file name.
+    pub fn title_of(&self, path: &Path) -> String {
+        self.known_titles.get(path).cloned().unwrap_or_else(|| {
+            path.file_name().map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The playlist as its drawer and the mini's page show it: each
+    /// track's name and whether it is the one loaded.
+    pub fn playlist_rows(&self) -> Vec<(String, bool)> {
+        self.playlist.iter().enumerate().map(|(index, path)| {
+            (self.title_of(path),
+             index == self.playlist_index && self.playing.is_some())
+        }).collect()
+    }
+
+    /// The loaded file can be sent as a signal postcard (a `.phos` is
+    /// one already).
+    pub fn can_postcard(&self) -> bool {
+        self.playing.as_ref().is_some_and(|path| {
+            !path.extension().and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("phos"))
+        })
     }
 
     /// The title last flashed (the one `overlay_art` was loaded for).
@@ -445,99 +475,33 @@ impl Shell {
         }
     }
 
-    /// One slide, both shapes (docked + mini's slide-over) — matches
-    /// the house animation_time neighborhood.
+    /// The drawers' slide (design 3.10: 150 ms).
     pub(crate) const PANE_SLIDE_SECONDS: f32 = 0.15;
 
-    /// Playlist pane (key L): click to play, current highlighted.
-    /// ONE shape in every view — it slides in from the LEFT (Ben:
-    /// "the L menu appears consistently sliding in from the left on
-    /// all views"). Normal + fullscreen dock it (the scope yields the
-    /// strip); mini can't afford to dock a 200–520 px square, so it
-    /// gets a left-anchored slide-OVER wearing the same pane clothes,
-    /// riding the same slide. L works EVERYWHERE.
-    pub(crate) fn ui_playlist_panel(&mut self, ctx: &egui::Context) {
-        let open = self.player.panel_open;
-        if self.is_mini {
-            let slide = ctx.animate_bool_with_time(
-                egui::Id::new("mini-playlist-slide"), open,
-                Self::PANE_SLIDE_SECONDS);
-            if slide <= 0.0 {
-                return;
-            }
-            let content = ctx.content_rect();
-            let width = (content.width() * 0.72).min(200.0);
-            let offset_x = -(1.0 - slide) * width;
-            let panel_fill = ctx.style().visuals.panel_fill;
-            let edge = self.active_palette.line_strong;
-            egui::Area::new(egui::Id::new("mini-playlist"))
-                .anchor(egui::Align2::LEFT_TOP, [offset_x, 0.0])
-                .show(ctx, |ui| {
-                    egui::Frame::NONE
-                        .fill(panel_fill)
-                        .inner_margin(egui::Margin::same(8))
-                        .show(ui, |ui| {
-                            ui.set_width(width - 16.0);
-                            ui.set_min_height(content.height() - 16.0);
-                            self.playlist_pane_contents(ui);
-                        });
-                    // the pane's right hairline — the docked panel's
-                    // resize edge, mimed so the two shapes match
-                    let rect = ui.min_rect();
-                    ui.painter().line_segment(
-                        [egui::pos2(rect.max.x, rect.min.y),
-                         egui::pos2(rect.max.x, content.max.y)],
-                        egui::Stroke::new(1.0, edge));
-                });
-            return;
+    /// The playlist drawer (item 31): the left drawer's sheet over the
+    /// scope, the tracks by their tag titles where known, the current
+    /// one barred, `Export signal postcard…` at its foot while the
+    /// loaded file can be sent as one.
+    pub(crate) fn ui_playlist_drawer(&mut self, ctx: &egui::Context,
+                                     sheet: crate::drawer::Sheet) {
+        let rows = self.player.playlist_rows();
+        let model = crate::drawer::PlaylistModel {
+            rows: &rows,
+            postcard: self.player.can_postcard(),
+        };
+        let out = crate::drawer::playlist_drawer(
+            ctx, &self.active_palette, &model, sheet);
+        if out.closed {
+            self.player.panel_open = false;
+            self.settings.playlist_panel_open = false;
         }
-        egui::SidePanel::left("playlist")
-            .default_width(240.0)
-            .show_animated(ctx, open, |ui| {
-                self.playlist_pane_contents(ui);
-            });
-    }
-
-    /// The pane's one body: heading + close affordance + the rows
-    /// (shared by the docked panel and mini's slide-over).
-    fn playlist_pane_contents(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Playlist");
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    if ui.button(icon::X)
-                        .on_hover_text("Close (L)")
-                        .clicked()
-                    {
-                        self.player.panel_open = false;
-                        self.settings.playlist_panel_open = false;
-                    }
-                });
-        });
-        ui.separator();
-        self.playlist_rows(ui);
-    }
-
-    fn playlist_rows(&mut self, ui: &mut egui::Ui) {
-        let mut clicked: Option<PathBuf> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (index, path) in
-                self.player.playlist.iter().enumerate()
-            {
-                let name = path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let current =
-                    index == self.player.playlist_index
-                    && self.player.playing.is_some();
-                if ui.selectable_label(current, name).clicked() {
-                    clicked = Some(path.clone());
-                }
-            }
-        });
-        if let Some(path) = clicked {
-            self.actions.push(UiAction::PlayPath(path));
+        if let Some(index) = out.play
+            && let Some(path) = self.player.playlist.get(index)
+        {
+            self.actions.push(UiAction::PlayPath(path.clone()));
+        }
+        if out.postcard {
+            self.actions.push(UiAction::OpenPostcard);
         }
     }
 
@@ -586,6 +550,30 @@ fn pseudo_random(bound: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 31: the playlist names a track by its tag title once the
+    /// tags have given one, else by its file name; the loaded track is
+    /// the current row only while something plays; a postcard applies
+    /// to a loaded file that is not one already.
+    #[test]
+    fn the_playlist_reads_tag_titles_where_known() {
+        let mut player = PlayerState {
+            playlist: vec![PathBuf::from("/music/01 galore.flac"),
+                           PathBuf::from("/music/02.ogg")],
+            playlist_index: 1,
+            ..PlayerState::default()
+        };
+        player.known_titles.insert(PathBuf::from("/music/01 galore.flac"),
+                                   "Galore".into());
+        assert_eq!(player.playlist_rows(),
+                   vec![("Galore".to_string(), false), ("02.ogg".to_string(), false)]);
+        assert!(!player.can_postcard());
+        player.playing = Some(PathBuf::from("/music/02.ogg"));
+        assert_eq!(player.playlist_rows()[1], ("02.ogg".to_string(), true));
+        assert!(player.can_postcard());
+        player.playing = Some(PathBuf::from("/cards/hello.PHOS"));
+        assert!(!player.can_postcard());
+    }
 
     #[test]
     fn time_format_truncates_no_hours() {

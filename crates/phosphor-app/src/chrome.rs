@@ -244,13 +244,50 @@ impl Shell {
             || self.epilepsy_prompt.is_some()
     }
 
+    /// The drawers over the scope (item 31): settings on the right,
+    /// the playlist on the left, each sliding in from its side in
+    /// 150 ms between the strip and the rail. They take no room from
+    /// the scope, so the picture under them never moves. When the
+    /// window is too narrow for both, the one opened last stays.
+    pub(crate) fn ui_drawers(&mut self, ctx: &egui::Context) {
+        use crate::drawer::{drawer_rect, drawers_that_fit, Sheet, Side,
+                            DRAWER_WIDTH, PLAYLIST_WIDTH};
+        let window = ctx.content_rect();
+        let open = (self.player.panel_open, self.settings_panel_open);
+        let (left, right) = drawers_that_fit(window.width(), open,
+                                             self.drawers_were);
+        if open.0 && !left {
+            self.player.panel_open = false;
+            self.settings.playlist_panel_open = false;
+        }
+        if open.1 && !right {
+            self.settings_panel_open = false;
+        }
+        self.drawers_were = (left, right);
+        let rail = self.rail_shown();
+        let fill = crate::controls::chrome_fill(
+            self.active_palette.surface,
+            self.settings.scope_glass.then(|| self.live_glass_alpha()));
+        let sheet = |id: &str, side: Side, width: f32, open: bool| {
+            let slide = ctx.animate_bool_with_time(
+                egui::Id::new(id), open, Self::PANE_SLIDE_SECONDS);
+            (slide > 0.0).then(|| Sheet {
+                rect: drawer_rect(window, side, width, rail, slide), side, fill,
+            })
+        };
+        if let Some(sheet) = sheet("settings-slide", Side::Right, DRAWER_WIDTH, right) {
+            self.ui_settings_panel(ctx, sheet);
+        }
+        if let Some(sheet) = sheet("playlist-slide", Side::Left, PLAYLIST_WIDTH, left) {
+            self.ui_playlist_drawer(ctx, sheet);
+        }
+    }
+
     /// The settings drawer (design 3.10): its rows are drawn by
     /// `drawer::SettingsView`; this hands it the settings and applies
     /// what it hands back.
-    pub(crate) fn ui_settings_panel(&mut self, ctx: &egui::Context) {
-        if !self.settings_panel_open {
-            return;
-        }
+    pub(crate) fn ui_settings_panel(&mut self, ctx: &egui::Context,
+                                    sheet: crate::drawer::Sheet) {
         let kits = crate::drawer::kit_files();
         let mut text_ids = std::mem::take(&mut self.text_focus_ids);
         let mut view = crate::drawer::SettingsView {
@@ -266,7 +303,7 @@ impl Shell {
             float_available: self.caps.has_layer_shell,
             out: Default::default(),
         };
-        crate::drawer::settings_drawer(ctx, &mut view);
+        crate::drawer::settings_drawer(ctx, &mut view, sheet);
         let crate::drawer::SettingsView { actions, out, .. } = view;
         self.text_focus_ids = text_ids;
         self.actions.extend(actions);

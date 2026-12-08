@@ -222,6 +222,10 @@ impl Shell {
                 self.actions.push(UiAction::RenderTuning);
                 self.actions.push(UiAction::SaveSettings);
             }
+            Some(KeyCommand::PlaylistToggle) if self.is_mini => {
+                // the mini's playlist is a page of its sheet (item 31)
+                self.toggle_mini_playlist();
+            }
             Some(KeyCommand::PlaylistToggle) => {
                 self.player.panel_open = !self.player.panel_open;
                 self.settings.playlist_panel_open = self.player.panel_open;

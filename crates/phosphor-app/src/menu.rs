@@ -36,6 +36,8 @@ enum MenuPage {
     Mode,
     Beam,
     Theme,
+    /// the mini's playlist (item 31): L opens the sheet on it
+    Playlist,
 }
 
 pub(crate) struct MenuState {
@@ -693,19 +695,11 @@ impl Shell {
                       &mut out);
         self.menu_act(ui, look, "Compose", "D", UiAction::ComposeToggle,
                       &mut out);
-        // two exports with no other door yet (the playlist drawer's foot
-        // takes the postcard in 4.9.0)
+        // an export with no other door yet (the postcard's door is the
+        // playlist drawer's foot, design 3.9)
         if self.composing && self.compose_loop_points.is_some() {
             self.menu_act(ui, look, "Export drawing as WAV", "",
                           UiAction::ExportDrawing, &mut out);
-        }
-        let postcard = self.player.playing.as_ref().is_some_and(|path| {
-            !path.extension().and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("phos"))
-        });
-        if postcard {
-            self.menu_act(ui, look, "Export postcard…", "",
-                          UiAction::OpenPostcard, &mut out);
         }
         self.menu_act(ui, look, "Snapshot", "S", UiAction::SaveSnapshot,
                       &mut out);
@@ -784,6 +778,7 @@ impl Shell {
             MenuPage::Mode => "Mode",
             MenuPage::Beam => "Beam",
             MenuPage::Theme => "Theme",
+            MenuPage::Playlist => "Playlist",
             MenuPage::Root => return out,
         };
         let back = format!("{}  {name}", icon::CARET_LEFT);
@@ -827,9 +822,37 @@ impl Shell {
                     }
                 }
             }
+            MenuPage::Playlist => {
+                let rows = self.player.playlist_rows();
+                if rows.is_empty() {
+                    menu_row(ui, look, "No tracks. Open a file (O).", Slot::None,
+                             false);
+                }
+                for (index, (title, current)) in rows.iter().enumerate() {
+                    if menu_row(ui, look, title, Slot::None, *current).clicked()
+                        && let Some(path) = self.player.playlist.get(index)
+                    {
+                        self.actions.push(UiAction::PlayPath(path.clone()));
+                        out.close = true;
+                    }
+                }
+            }
             MenuPage::Root => {}
         }
         out
+    }
+
+    /// L in the mini (item 31): the playlist is a page of the sheet.
+    /// L opens the sheet on it, and closes the sheet while it shows it.
+    pub(crate) fn toggle_mini_playlist(&mut self) {
+        if self.menu.as_ref().is_some_and(|menu| menu.page == MenuPage::Playlist) {
+            self.close_menu();
+            return;
+        }
+        let mut menu = MenuState::open(true, egui::Pos2::ZERO);
+        menu.go(MenuPage::Playlist);
+        self.menu = Some(menu);
+        self.chrome_dirty = true;
     }
 }
 

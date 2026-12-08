@@ -533,6 +533,9 @@ pub struct Shell {
     pub(crate) manual_open: bool,
     /// the light-streams panel (mix several apps into one beam)
     pub(crate) mix_panel_open: bool,
+    /// which drawers (playlist, settings) were open last frame: when
+    /// both no longer fit, the one opened last stays (item 31)
+    pub(crate) drawers_were: (bool, bool),
     /// apps ticked in the light-streams panel (combo ids)
     pub(crate) mix_selection: std::collections::HashSet<String>,
     pub(crate) active_palette: crate::theme::Palette,
@@ -793,6 +796,7 @@ impl Shell {
             settings_panel_open: false,
             manual_open: false,
             mix_panel_open: false,
+            drawers_were: (false, false),
             mix_selection: Default::default(),
             active_palette: crate::theme::palette("blossom"),
             // a startup note (the unreadable-settings warning) holds at
@@ -2501,7 +2505,7 @@ impl Shell {
     /// the shared glass_tint). One law for the surface clear, the GPU
     /// compositor, AND the raster jobs — the CPU scope reads the same
     /// pane the GPU scope does.
-    fn live_glass_alpha(&self) -> f32 {
+    pub(crate) fn live_glass_alpha(&self) -> f32 {
         if self.settings.scope_glass {
             *self.settings.glass_tints.get(&self.settings.ui_style)
                 .unwrap_or(&self.settings.glass_tint)
@@ -3218,6 +3222,12 @@ impl Shell {
                     let metadata = self.engine.current_track_metadata()
                         .unwrap_or_default();
                     self.player.duration = metadata.duration;
+                    if let Some(title) = metadata.title.as_ref()
+                        .filter(|title| !title.is_empty())
+                    {
+                        self.player.known_titles.insert(path.clone(),
+                                                        title.clone());
+                    }
                     self.player.track_tags = Some(crate::player::TrackTags {
                         path: path.clone(),
                         title: metadata.title.clone(),
@@ -3746,11 +3756,11 @@ impl Shell {
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
-                self.ui_settings_panel(ctx);
+                // the drawers lie over the scope and take no room from
+                // it (item 31); the mini's playlist is a page of its
+                // sheet instead
+                self.ui_drawers(ctx);
             }
-            // the playlist opens EVERYWHERE (L) — floating window in
-            // mini/fullscreen, docked panel otherwise
-            self.ui_playlist_panel(ctx);
             // dialogs float above chrome; fullscreen shows them too now
             // that its strip can open them (item 28)
             self.ui_kit_editor(ctx);
@@ -3763,9 +3773,10 @@ impl Shell {
             // (the bottom status bar is gone — track state lives in the
             //  rail, fps is a scope overlay, transient notes
             //  are on-scope toasts; consolidation per the design pass)
-            // The scope is the whole window but for the docked drawers;
-            // the strip and the rail lie over it (design 3.1, item 26)
-            // and leave it while the pointer rests (3.2)
+            // The scope is the whole window; the strip, the rail and
+            // the drawers lie over it (design 3.1, items 26 and 31)
+            // and the strip and rail leave it while the pointer rests
+            // (3.2)
             let scope_area = ctx.available_rect();
             let rail_shown = !hide_chrome && self.rail_shown();
             let chrome = if hide_chrome {
