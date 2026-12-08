@@ -427,3 +427,18 @@ Written 2026-12-08 00:54:45 by Nexus, stage phos-stage-p, builds col3–col7.
 - The vines and small flowers on window corners and the screen edge in my shots are swayfx-nexus plants, not Phosphor's. That also closes the earlier "green mark near the top corner".
 - † Stage method: `v` only queues to vin.cmds and returns at once. Every shot before 00:43 in this slice that followed a `v … "sleep N"` without a shell sleep was taken before the input ran. Use `vs` (v + a shell sleep of the queued total + 300 ms).
 - A fresh launch goes LIVE on the default output's monitor (capture only, no sound out). Stage `settings.json` scope_glass is back to true.
+
+## The 4.8.0 package, smoked on the stage (2026-12-08 01:03:48 PST)
+
+`packaging/build-deb.sh` at 018f45f → `packaging/dist/phosphor_4.8.0_amd64.deb` (7203838 bytes was the first build's size; this one: 7203972 bytes, sha256 293298381a9606e8…). `dpkg-deb -I`: Version 4.8.0, same Depends as 4.7.4; `ldd` lists the same libraries as the installed 4.7.4. Not installed.
+
+The binary taken out of the package (`dpkg-deb -x`, stripped), run on the headless SwayFX stage (01:03):
+- `--version`: `phosphor 4.8.0 (v4)`. The man page inside names `float`.
+- Launched after a quit from the mini: window rect 1100x700 (the launch-size fix, in the packaged binary).
+- Log: `Caps { backend: Wayland, … has_layer_shell: true }`, surface Rgb10a2Unorm.
+- `ctl float on`: sway lists layer surface `phosphor-float`, overlay, 280x280 at 2256,96; fps lines 164.9 and 165.1. `ctl float off`: the layer list is empty.
+- `ctl quit`: phosphor dump count 31 before, 31 after. The process was still listed 2 s after the quit and gone when read again a few seconds later; how long the exit takes was not timed.
+
+Not done with the package: an install, a run on Ben's desk, anything under a real game.
+
+A miss on the way: 8113b1b tracked a 32-line Python stage helper and conformance C11 (no tracked `*.py`) went red for two commits (ab057c9, 97f75cf) before 018f45f renamed it. I had chained a commit behind the gates without reading the line.
