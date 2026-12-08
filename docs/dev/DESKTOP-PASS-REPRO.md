@@ -612,3 +612,23 @@ Seen on the stage (worktree build of this commit, headless SwayFX 2560x1440, a p
 
 Not seen: a game that holds the pointer (the release is read from the compositor's source, not tried), XWayland, scale 2, two outputs,
 the frame over a bright beam.
+
+## The 4.10.0 package (2026-12-08 13:33-13:37 PST)
+
+`packaging/build-deb.sh` at e862e66 → `packaging/dist/phosphor_4.10.0_amd64.deb` (Version 4.10.0, sha256 fc7a6317…). Its binary, extracted,
+on the stage: `--version` 4.10.0; `float on` → `phosphor-float` 360x360 at 1240,540 (the saved place); `float place on` → `placing: true` and
+`phosphor-place` 2560x1440 at 0,0; Esc (vinput) → the sheet gone, `placing: false`; 165.0 fps; quit, phosphor dumps 31 → 31.
+
+Against an engine started before an upgrade (the 4.9.0 deb's binary running, the 4.10.0 CLI asking): `ctl float place toggle --json` answers
+`status: error`, exit 4, with `"version":"4.10.0"`: a ctl reply carries the CLI's own version, not the engine's. `probe --json` carries the
+engine's (`4.9.0`). phosphor-toggle 0.3.9 read the reply's version to say "close Phosphor and open it again", so it would have said "could
+not place its float" instead; it now reads probe (SetupScripts, the same day). The repo helper on the stage against that engine: exit 2,
+"the running Phosphor is 4.9.0, older than the one installed", fix "close Phosphor and open it again".
+
+The chords on the stage's SwayFX, bound as in the dotfiles (`bindsym --no-repeat Mod4+Ctrl+p … float`, `… Mod4+Ctrl+o … place`), the repo
+helper with this binary first on PATH, pressed by vinput (LeftMeta + LeftCtrl + P / O): P from cold launched and floated; O → place sheet
+over the float; O again while the sheet held the keyboard → set (the compositor's binding fires before the layer's keyboard); P → both
+layers gone; O with the float off → floated and placing; O from cold → launched and placing; Esc set it. phosphor dumps 31 → 31.
+
+Installed: `dpkg -i` 13:37:11; `/usr/bin/phosphor` sha256 b3e9ffc1… == the smoked binary. No Phosphor of Ben's was running.
+Not seen: Ben's desk, a game holding the pointer, XWayland, scale 2.
