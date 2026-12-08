@@ -332,6 +332,8 @@ usage: phosphor ctl <verb> [value] [--json] [--socket <path>]
   mode <name>        theme <name>        ui <style>
   capture on|off     target <id>
   open <path>        raise
+  float [on|off|toggle | corner tl|tr|bl|br | size N | opacity N
+         | inset X Y | backing off|vignette|solid | strength N]
   snapshot           clip                quit";
 
 /// Map a positional CLI verb + args to the frozen wire message

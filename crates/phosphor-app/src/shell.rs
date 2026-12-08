@@ -2839,14 +2839,16 @@ impl Shell {
             float.dirty = true;
             self.next_frame_due = Some(Instant::now());
         }
+        // an f32 widened to f64 prints its noise (0.8500000238418579)
+        let tidy = |value: f32| (f64::from(value) * 1000.0).round() / 1000.0;
         json!({"status": "ok", "verb": "float", "result": {
             "on": self.float.is_some(),
             "corner": place.corner.name(),
             "inset": [place.inset_x, place.inset_y],
             "size": place.size,
-            "opacity": self.settings.float_opacity,
+            "opacity": tidy(self.settings.float_opacity),
             "backing": self.settings.float_backing,
-            "strength": self.settings.float_backing_strength,
+            "strength": tidy(self.settings.float_backing_strength),
         }})
     }
 
