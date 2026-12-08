@@ -689,3 +689,10 @@ mini's right-click sheet at 314 px shows all four whole (looked at). `ctl float 
 the four.
 
 Not seen: the float over a real game with music (the stage plays only a silent track, so its float has no beam to shadow).
+
+## The 4.12.0 package (2026-12-08 14:09-14:10 PST)
+
+`packaging/dist/phosphor_4.12.0_amd64.deb` at 14b4ba3 (Version 4.12.0, sha256 b3aa5196…). Its binary on the stage: `--version` 4.12.0;
+`float backing trace` then `float on` → `phosphor-float` with `backing: trace`; off; backing back to vignette; M → `border none`, M →
+`pixel` 2; quit, phosphor dumps 31 → 31. Installed by `dpkg -i`; `/usr/bin/phosphor` == the smoked binary (sha256 in the line below).
+No Phosphor of Ben's was running.
