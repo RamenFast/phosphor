@@ -658,3 +658,16 @@ Not seen: XWayland (the mini finds itself in the tree by pid, and an X11 window'
 M → `border none`, probe `sway_border_off: true`; set with the pointer away 0, the pointer on it 80 (the glow); M → `pixel` 2; float on →
 `phosphor-float`, off; 165.0 fps; quit, phosphor dumps 31 → 31. Installed by `dpkg -i` 13:56:18; `/usr/bin/phosphor` sha256 cf1d786d… ==
 the smoked binary. No Phosphor of Ben's was running.
+
+## The graticule is a frame of reference (2026-12-08 13:58-14:00 PST)
+
+Ben, 12-08: 「could it be consistent with the measurements from the mobile app? The grid should be something that gives the user an objective
+*frame* of reference and in it's current form it make more or less tiles/grids dependant on zoom level, which seems to defeat the purpose.」
+The desktop's `grid_spacing_fraction` started from the same 0.1125 x gain as the phone (`phosphor-mobil3` rust/src/render.rs:896) and then
+folded it by octaves into 0.05..0.30, so the cells stayed put while the gain doubled and jumped when it crossed a fold. It is now the phone's
+law: `(0.1125 * gain).clamp(0.035, 0.55)`.
+
+Measured on the stage (window 1100x700, gain set by hand, auto off, grid on; vertical lines on one row, by pixel):
+- old law, gain 1.5 and gain 3.0: the same lines, 117-118 px apart; the trace would have doubled inside the same cells.
+- new law, gain 1.5: 117-118 px apart; gain 3.0: 235 px apart, exactly double. Looked at side by side: square cells on the axes.
+Stage settings put back after (gain 6, auto, grid off).

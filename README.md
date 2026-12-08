@@ -112,7 +112,8 @@ with the snapshot button:
 - **Tell you what's playing** — a systemwide notification with the album
   art on every track change (yours or the scoped player's). Toggleable.
 - **A real beam** — analytic Gaussian beam integral, linear-light
-  compositing, two-layer P7 decay, octave graticule; GPU (wgpu) and
+  compositing, two-layer P7 decay, a graticule whose division is one amplitude
+  at any gain (as on mobile); GPU (wgpu) and
   SIMD-CPU renderers sharing one beam model, byte-compared in CI-grade
   tests. The CPU raster runs on its own worker thread.
 - **Beam color cycle** (4.1) — the Custom phosphor takes up to

@@ -172,17 +172,16 @@ impl Theme {
     }
 }
 
-/// Screen fraction of one graticule division; steps by octaves like a
-/// real scope's volts/div switch so the grid stays readable at any gain.
+/// Screen fraction of one graticule division. One division is always the
+/// same amplitude of signal (0.1125 x gain, the mobile app's law), so a
+/// trace measures the same number of divisions at any gain: the grid zooms
+/// with the picture (Ben, 2026-12-08: "The grid should be something that
+/// gives the user an objective *frame* of reference"; the octave steps this
+/// replaces added and dropped divisions as the gain moved). Clamped where
+/// the cells would turn to stripes or outgrow the screen, at the mobile
+/// app's bounds.
 pub fn grid_spacing_fraction(gain: f32) -> f32 {
-    let mut fraction = 0.45 * gain.max(0.001) / 4.0;
-    while fraction < 0.05 {
-        fraction *= 2.0;
-    }
-    while fraction > 0.30 {
-        fraction /= 2.0;
-    }
-    fraction
+    (0.1125 * gain).clamp(0.035, 0.55)
 }
 
 // ---------------------------------------------------------------------------
@@ -500,10 +499,13 @@ mod tests {
         let custom = Theme::custom([0.42, 1.0, 0.55], [0.35, 1.0, 0.45]);
         assert!((custom.flash_color[0] - (0.42 * 0.4 + 0.6)).abs() < 1e-6);
         assert!((custom.background_color[1] - 0.03).abs() < 1e-6);
-        // grid spacing octave law
+        // grid spacing: one division is one amplitude at every gain
         assert!((grid_spacing_fraction(1.0) - 0.1125).abs() < 1e-6);
-        let tiny = grid_spacing_fraction(0.001);
-        assert!((0.05..=0.30).contains(&tiny));
+        assert!((grid_spacing_fraction(2.0) - 0.225).abs() < 1e-6);
+        // 3x gain is 3x the cell (the octave law folded it to 0.16875)
+        assert!((grid_spacing_fraction(3.0) - 0.3375).abs() < 1e-6);
+        assert!((grid_spacing_fraction(0.001) - 0.035).abs() < 1e-6);
+        assert!((grid_spacing_fraction(100.0) - 0.55).abs() < 1e-6);
     }
 
     #[test]

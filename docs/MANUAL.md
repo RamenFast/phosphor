@@ -256,7 +256,7 @@ reconstruction), `renderer` (`gl`/`cairo`), `max_fps` (0 = monitor,
 | F11 | fullscreen scope |
 | D | compose (draw) |
 | S / C | snapshot / 10 s clip |
-| G | graticule |
+| G | graticule (one division is the same amplitude at any gain, as on the phone) |
 | F | fps → nerd HUD → off |
 | L | playlist drawer |
 | P | float over everything (Wayland) · pin above (X11) |

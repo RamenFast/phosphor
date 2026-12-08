@@ -2752,7 +2752,8 @@ impl Shell {
     /// everything that rides on them (graticule gain, counters, the tap).
     fn scope_segments(&mut self, graphics: &mut Graphics, samples: &[f32],
                       trace_w: u32, trace_h: u32) -> Vec<[f32; 5]> {
-        // the graticule tracks gain (volts/div); re-derive it only
+        // the graticule zooms with gain (a division is one amplitude);
+        // re-derive it only
         // on real movement so auto-gain's per-frame glides and the
         // wheel's small steps stay free (v3: 2% threshold)
         let live_gain = if self.settings.auto_gain {
