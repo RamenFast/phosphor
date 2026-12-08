@@ -41,6 +41,10 @@ fn filter_global_space(events: &mut Vec<egui::Event>, editing: bool) {
     }
 }
 
+/// How long a control wake waits for the window's own redraw before the
+/// loop ticks itself (three frames at 60 Hz).
+const COVERED_WAKE: Duration = Duration::from_millis(50);
+
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -439,6 +443,11 @@ pub struct Shell {
     float_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     /// When the float last ticked: the floor under every early deadline.
     float_last_tick: Option<Instant>,
+    /// A control or MPRIS wake that no RedrawRequested has answered yet.
+    /// A main window under a fullscreen game gets no frame callback, so
+    /// winit holds the redraw and the request would wait for the game to
+    /// close: past this deadline the loop ticks itself.
+    covered_wake: Option<Instant>,
     pub(crate) scope_rect: egui::Rect,
     pub(crate) actions: Vec<UiAction>,
     pub(crate) target_cache: Vec<phosphor_audio::CaptureTarget>,
@@ -691,6 +700,7 @@ impl Shell {
             float: None,
             float_wake: None,
             float_last_tick: None,
+            covered_wake: None,
             scope_rect: egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0), egui::vec2(980.0, 640.0)),
             actions: Vec::new(),
@@ -4060,6 +4070,10 @@ impl ApplicationHandler<()> for Shell {
             float.dirty = true;
             self.chrome_dirty = true;
             self.next_frame_due = Some(Instant::now());
+        } else {
+            // no float: a visible window answers within a frame; a
+            // covered one never does, so about_to_wait ticks after this
+            self.covered_wake.get_or_insert(Instant::now() + COVERED_WAKE);
         }
         if let Some(graphics) = &self.graphics {
             graphics.window.request_redraw();
@@ -4543,6 +4557,7 @@ impl ApplicationHandler<()> for Shell {
                 self.chrome_dirty = true;
             }
             WindowEvent::RedrawRequested => {
+                self.covered_wake = None;
                 let keep_going = self.redraw();
                 if keep_going && self.render_loop_active {
                     // paced by a ROLLING deadline (about_to_wait fires
@@ -4752,6 +4767,32 @@ impl ApplicationHandler<()> for Shell {
                 return;
             }
             wake_at = Some(wake_at.map_or(due, |w| w.min(due)));
+        }
+        if let Some(due) = self.covered_wake {
+            if Instant::now() < due {
+                wake_at = Some(wake_at.map_or(due, |w| w.min(due)));
+            } else {
+                self.covered_wake = None;
+                // Fifo would block this thread on the frame callback the
+                // covered window is not getting: there the request waits
+                let blocking = self.graphics.as_ref().is_none_or(|graphics|
+                    graphics.config.present_mode == wgpu::PresentMode::Fifo);
+                if !blocking {
+                    geom_log!("covered wake: ticking without a redraw event");
+                    if self.float.is_some() {
+                        self.float_tick();
+                    } else {
+                        self.redraw();
+                    }
+                    if self.quit_requested {
+                        self.settings.save(&default_path()).ok();
+                        self.float = None;
+                        event_loop.exit();
+                    }
+                    event_loop.set_control_flow(ControlFlow::Poll);
+                    return;
+                }
+            }
         }
         match wake_at {
             Some(due) => event_loop
