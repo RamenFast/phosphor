@@ -206,6 +206,11 @@ impl PlayerState {
         Some((title, self.overlay_subtitle.clone()))
     }
 
+    /// The title last flashed (the one `overlay_art` was loaded for).
+    pub fn flashed_title(&self) -> &str {
+        &self.overlay_title
+    }
+
     pub fn overlay_visible(&self) -> Option<(String, Option<String>, f32)> {
         if self.overlay_phase == OverlayPhase::Off {
             return None;

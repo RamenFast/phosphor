@@ -109,6 +109,23 @@ struct FloatUi {
     art: Option<(egui::TextureId, egui::TextureId)>,
 }
 
+/// The mini's recall: a file Phosphor plays itself wins; else the linked
+/// player's track, unless that player says Stopped or names no title.
+/// `external` is (status, title, artist), asked only when no file plays.
+fn recall_pick(
+    file: Option<(String, Option<String>)>,
+    external: impl FnOnce() -> Option<(String, Option<String>, Option<String>)>,
+) -> Option<(String, Option<String>)> {
+    file.or_else(|| {
+        let (status, title, artist) = external()?;
+        if status == "Stopped" {
+            return None;
+        }
+        let title = title.filter(|title| !title.is_empty())?;
+        Some((title, artist.filter(|artist| !artist.is_empty())))
+    })
+}
+
 fn frame_cap(max_fps: i64, monitor_hz: f64) -> f64 {
     if max_fps < 0 { 0.0 }
     else if max_fps > 0 { max_fps as f64 }
@@ -2213,6 +2230,21 @@ impl Shell {
         self.apply_render_settings(graphics);
     }
 
+    /// The track playing now, for the mini's recall on hover: title and
+    /// artist of the file Phosphor plays, else of the linked player.
+    fn recall_names(&self) -> Option<(String, Option<String>)> {
+        let file = self.player.track_names().map(|(title, subtitle)| {
+            let artist = subtitle.as_deref()
+                .and_then(crate::on_picture::artist_of)
+                .map(str::to_string);
+            (title, artist)
+        });
+        recall_pick(file, || {
+            self.linked_external_player()
+                .map(|player| (player.status, player.title, player.artist))
+        })
+    }
+
     /// The mini's sheet is in front: the picture's own words (track
     /// line, stats) step back so no text sits under the sheet's text.
     fn mini_sheet_open(&self) -> bool {
@@ -3716,64 +3748,60 @@ impl Shell {
                 if self.mini_sheet_open() {
                     // the sheet is in front and its header names the
                     // track: no second line under it
-                } else if self.is_mini
-                    && let Some((title, subtitle, opacity)) =
-                        self.player.overlay_visible()
-                {
+                } else if self.is_mini {
                     // the mini wears the picture's own line (bottom-left,
-                    // on a scrim), the same one the float draws
-                    crate::on_picture::track_line(
+                    // on a scrim), the same one the float draws. A track
+                    // change fades it in and out; the pointer inside the
+                    // mini recalls it for as long as it stays
+                    let recall = ui.ctx().animate_bool_with_time(
+                        egui::Id::new("mini-recall"),
+                        ui.ctx().input(|input| input.pointer.has_pointer()),
+                        0.12);
+                    let fade = self.player.overlay_visible();
+                    let fading = fade.is_some();
+                    let fade_opacity =
+                        fade.as_ref().map_or(0.0, |(_, _, opacity)| *opacity);
+                    let names = match fade {
+                        Some((title, subtitle, _)) => {
+                            let artist = subtitle.as_deref()
+                                .and_then(crate::on_picture::artist_of)
+                                .map(str::to_string);
+                            Some((title, artist))
+                        }
+                        None if recall > 0.0 => self.recall_names(),
+                        None => None,
+                    };
+                    if let Some((title, artist)) = names {
+                        // the art on hand belongs to the last title flashed
+                        let art = self.overlay_art.as_ref()
+                            .filter(|_| self.player.flashed_title() == title)
+                            .map(|art| art.id());
+                        crate::on_picture::track_line(
+                            ui.painter(), scope_rect_out,
+                            &crate::on_picture::TrackLine {
+                                title: &title,
+                                artist: artist.as_deref(),
+                                art,
+                                opacity: fade_opacity.max(recall),
+                            });
+                    }
+                    if fading {
+                        ui.ctx().request_repaint();
+                    }
+                } else if let Some((title, subtitle, opacity)) =
+                    self.player.overlay_visible()
+                {
+                    // the full window's card: art, title and the line
+                    // under it on the picture's scrim, top-left
+                    crate::on_picture::track_card(
                         ui.painter(), scope_rect_out,
-                        &crate::on_picture::TrackLine {
+                        &crate::on_picture::TrackCard {
                             title: &title,
-                            artist: subtitle.as_deref()
-                                .and_then(crate::on_picture::artist_of),
+                            subtitle: subtitle.as_deref(),
                             art: self.overlay_art.as_ref()
                                 .map(|art| art.id()),
                             opacity,
                         });
-                    ui.ctx().request_repaint();
-                } else if let Some((title, subtitle, opacity)) =
-                    self.player.overlay_visible()
-                {
-                    let alpha = (opacity * 255.0) as u8;
-                    let mut position = scope_rect_out.min
-                        + egui::vec2(12.0, 12.0);
-                    let painter = ui.painter();
-                    if let Some(art) = &self.overlay_art {
-                        let side = 44.0;
-                        let art_rect = egui::Rect::from_min_size(
-                            position, egui::vec2(side, side));
-                        painter.image(
-                            art.id(), art_rect,
-                            egui::Rect::from_min_max(
-                                egui::pos2(0.0, 0.0),
-                                egui::pos2(1.0, 1.0)),
-                            egui::Color32::from_white_alpha(alpha));
-                        painter.rect_stroke(
-                            art_rect, 0.0,
-                            egui::Stroke::new(
-                                1.0,
-                                self.active_palette.line
-                                    .gamma_multiply(opacity)),
-                            egui::StrokeKind::Inside);
-                        position.x += side + 10.0;
-                    }
-                    let title_id = painter.text(
-                        position, egui::Align2::LEFT_TOP,
-                        title,
-                        egui::FontId::proportional(16.0),
-                        egui::Color32::from_white_alpha(alpha));
-                    if let Some(subtitle) = subtitle {
-                        painter.text(
-                            egui::pos2(position.x,
-                                       title_id.max.y + 2.0),
-                            egui::Align2::LEFT_TOP,
-                            subtitle,
-                            egui::FontId::proportional(12.0),
-                            egui::Color32::from_white_alpha(
-                                (alpha as f32 * 0.8) as u8));
-                    }
                     ui.ctx().request_repaint();
                 }
                 // no-signal hint: capture is live but the target has
@@ -3825,25 +3853,22 @@ impl Shell {
                     ui.ctx().animate_bool_with_time(
                         egui::Id::new("resting-beam"), false, 0.2);
                 }
-                // glass mini: a steady dotted outline marks the
-                // window's true edges — an undecorated transparent
-                // square is otherwise invisible to grab or size
-                // (Ben: "so you can see where the borders are")
-                if self.is_mini && self.settings.scope_glass {
-                    let border = ui.ctx().content_rect().shrink(0.5);
-                    let stroke = egui::Stroke::new(
-                        1.0, self.active_palette.line_strong);
-                    let corners = [border.left_top(),
-                                   border.right_top(),
-                                   border.right_bottom(),
-                                   border.left_bottom(),
-                                   border.left_top()];
-                    for pair in corners.windows(2) {
-                        for shape in egui::Shape::dashed_line(
-                            pair, stroke, 4.0, 4.0)
-                        {
-                            ui.painter().add(shape);
-                        }
+                // the mini at rest is the beam and nothing else. Its edge
+                // shows while the pointer is inside it: the square is
+                // undecorated, and on glass it has no edge of its own to
+                // grab or size by (Ben, of the dotted edge this replaces:
+                // "so you can see where the borders are")
+                if self.is_mini {
+                    let hover = ui.ctx().animate_bool_with_time(
+                        egui::Id::new("mini-edge"),
+                        ui.ctx().input(|input| input.pointer.has_pointer()),
+                        0.12);
+                    if hover > 0.0 {
+                        ui.painter().rect_stroke(
+                            ui.ctx().content_rect().shrink(0.5), 0.0,
+                            egui::Stroke::new(
+                                1.0, crate::on_picture::edge(hover)),
+                            egui::StrokeKind::Middle);
                     }
                 }
                 // stats: on the picture's scrim at the top of the scope,
@@ -4780,6 +4805,31 @@ pub fn run(arguments: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{float_cadence, mini_resize_zone, select_surface_format, workarea_cache_fresh};
+
+    #[test]
+    fn recall_names_the_track_that_plays_now() {
+        use super::recall_pick;
+        let some = |text: &str| Some(text.to_string());
+        let linked = |status: &str, title: Option<String>, artist: Option<String>| {
+            let status = status.to_string();
+            move || Some((status, title, artist))
+        };
+        // Phosphor's own file wins, and the linked player is not asked
+        assert_eq!(
+            recall_pick(Some(("galore".into(), some("Oklou"))),
+                        || panic!("asked the linked player")),
+            Some(("galore".into(), some("Oklou"))));
+        // a linked player that plays or is paused is named
+        assert_eq!(recall_pick(None, linked("Playing", some("ict"), some("Oklou"))),
+                   Some(("ict".into(), some("Oklou"))));
+        assert_eq!(recall_pick(None, linked("Paused", some("ict"), some(""))),
+                   Some(("ict".into(), None)));
+        // stopped, untitled or absent: nothing to recall
+        assert_eq!(recall_pick(None, linked("Stopped", some("ict"), None)), None);
+        assert_eq!(recall_pick(None, linked("Playing", some(""), None)), None);
+        assert_eq!(recall_pick(None, linked("Playing", None, None)), None);
+        assert_eq!(recall_pick(None, || None), None);
+    }
     use super::{TargetAsk, target_ask};
 
     #[test]

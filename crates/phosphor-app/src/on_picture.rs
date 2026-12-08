@@ -17,6 +17,8 @@ const SCRIM: f32 = 166.0;
 const EDGE: f32 = 8.0;
 /// Under this width the art is left out and `All` shows three rows.
 const NARROW: f32 = 240.0;
+/// The hover edge's share of the ink: blossom dark's `line_strong` (82/255).
+const EDGE_INK: f32 = 0.32;
 const ART: f32 = 24.0;
 const ART_GAP: f32 = 8.0;
 const PAD_X: f32 = 6.0;
@@ -27,6 +29,13 @@ const PITCH: f32 = 14.0;
 fn ink(share: f32, opacity: f32) -> Color32 {
     let alpha = (255.0 * share * opacity.clamp(0.0, 1.0)).round() as u8;
     Color32::from_rgba_unmultiplied(INK, INK, INK, alpha)
+}
+
+/// The mini's edge while the pointer is inside it. It lies on the picture,
+/// so it is the picture's ink and not a palette line: basalt's lines are
+/// black and paper's are dark, and neither shows on a black scope.
+pub(crate) fn edge(opacity: f32) -> Color32 {
+    ink(EDGE_INK, opacity)
 }
 
 fn scrim(opacity: f32) -> Color32 {
@@ -115,6 +124,86 @@ pub(crate) fn track_line(painter: &Painter, square: Rect, line: &TrackLine<'_>) 
     painter.galley(
         pos2(x, plate.center().y - galley.size().y / 2.0),
         galley, Color32::PLACEHOLDER);
+}
+
+const CARD_EDGE: f32 = 12.0;
+const CARD_PAD: f32 = 8.0;
+const CARD_ART: f32 = 44.0;
+const CARD_GAP: f32 = 10.0;
+const CARD_TEXT_MAX: f32 = 420.0;
+
+pub(crate) struct TrackCard<'a> {
+    pub title: &'a str,
+    /// `artist — album`, then `  ·  via player` for a linked player.
+    pub subtitle: Option<&'a str>,
+    pub art: Option<egui::TextureId>,
+    pub opacity: f32,
+}
+
+/// The width the card's text may take over a picture this wide: what the
+/// margins, the plate's padding and the art leave, and never past 420.
+pub(crate) fn card_text_room(width: f32, with_art: bool) -> f32 {
+    let art = if with_art { CARD_ART + CARD_GAP } else { 0.0 };
+    (width - 2.0 * CARD_EDGE - 2.0 * CARD_PAD - art).clamp(0.0, CARD_TEXT_MAX)
+}
+
+/// The full window's now-playing card at the top-left of `area`: art, the
+/// title and one line under it, on a plate that hugs them. Each line is
+/// one row, elided with `…`.
+pub(crate) fn track_card(painter: &Painter, area: Rect, card: &TrackCard<'_>) {
+    if card.opacity <= 0.0 || card.title.is_empty() {
+        return;
+    }
+    let room = card_text_room(area.width(), card.art.is_some());
+    let one_row = |text: &str, font: FontId, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.to_string(), font, color);
+        job.wrap = egui::text::TextWrapping {
+            max_width: room,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        painter.layout_job(job)
+    };
+    let title = one_row(
+        card.title,
+        FontId::new(16.0, FontFamily::Name("plex-medium".into())),
+        ink(ON_SCRIM, card.opacity));
+    let subtitle = card.subtitle.filter(|text| !text.is_empty()).map(|text| {
+        one_row(text, FontId::proportional(12.0), ink(ON_SCRIM_2, card.opacity))
+    });
+    let title_height = title.size().y;
+    let text_width = title.size().x
+        .max(subtitle.as_ref().map_or(0.0, |galley| galley.size().x));
+    let text_height = title_height
+        + subtitle.as_ref().map_or(0.0, |galley| 2.0 + galley.size().y);
+    let art_width = if card.art.is_some() { CARD_ART + CARD_GAP } else { 0.0 };
+    let inner_height =
+        if card.art.is_some() { text_height.max(CARD_ART) } else { text_height };
+    let plate = Rect::from_min_size(
+        area.min + vec2(CARD_EDGE, CARD_EDGE),
+        vec2(art_width + text_width + 2.0 * CARD_PAD,
+             inner_height + 2.0 * CARD_PAD));
+    painter.rect_filled(plate, 0.0, scrim(card.opacity));
+    let mut x = plate.min.x + CARD_PAD;
+    if let Some(art) = card.art {
+        let art_rect = Rect::from_min_size(
+            pos2(x, plate.center().y - CARD_ART / 2.0),
+            vec2(CARD_ART, CARD_ART));
+        painter.image(
+            art, art_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::from_white_alpha(
+                (255.0 * card.opacity.clamp(0.0, 1.0)).round() as u8));
+        x += CARD_ART + CARD_GAP;
+    }
+    let y = plate.center().y - text_height / 2.0;
+    painter.galley(pos2(x, y), title, Color32::PLACEHOLDER);
+    if let Some(subtitle) = subtitle {
+        painter.galley(
+            pos2(x, y + title_height + 2.0), subtitle, Color32::PLACEHOLDER);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -285,5 +374,15 @@ mod tests {
         assert_eq!(stats_mode(false, true), None);
         assert_eq!(stats_mode(true, false), Some(StatsMode::Fps));
         assert_eq!(stats_mode(true, true), Some(StatsMode::All));
+    }
+
+    #[test]
+    fn the_card_keeps_its_text_inside_the_picture() {
+        // a wide picture: the text stops at 420, not at the window
+        assert_eq!(card_text_room(1100.0, true), 420.0);
+        // a narrow one: margins 12, padding 8, art 44 and its gap 10
+        assert_eq!(card_text_room(320.0, true), 320.0 - 24.0 - 16.0 - 54.0);
+        assert_eq!(card_text_room(320.0, false), 320.0 - 24.0 - 16.0);
+        assert_eq!(card_text_room(30.0, true), 0.0);
     }
 }
