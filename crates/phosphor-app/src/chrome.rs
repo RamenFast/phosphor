@@ -215,6 +215,59 @@ impl Shell {
         }
     }
 
+    /// The strip's and the rail's opacity this frame (design 3.2, item
+    /// 26), stepped on from the last frame's. `scope` is the rect they
+    /// lie over; `editing` says a text field holds the keyboard.
+    pub(crate) fn chrome_fade(&mut self, ctx: &egui::Context, scope: egui::Rect,
+                              editing: bool) -> f32 {
+        use crate::controls::{chrome_opacity, rail_bar, strip_bar, ChromeHold};
+        let now = std::time::Instant::now();
+        let moved = ctx.input(|input| input.events.iter()
+            .any(|event| matches!(event, egui::Event::PointerMoved(_))));
+        if moved {
+            self.chrome_motion = now;
+        }
+        let rail = self.rail_shown();
+        let over_chrome = ctx.input(|input| input.pointer.hover_pos())
+            .is_some_and(|at| strip_bar(scope).contains(at)
+                || (rail && rail_bar(scope).contains(at)));
+        let hold = ChromeHold {
+            autohide: self.settings.controls_autohide,
+            // while floating the picture is on the overlay: the main
+            // window has nothing to watch
+            signal_live: self.signal_live && self.float.is_none(),
+            over_chrome,
+            popup_open: self.chrome_popup_open(ctx),
+            text_focus: editing,
+        };
+        // a loop that slept hands back one long gap: the step is capped
+        // so the fade still plays over frames
+        let dt = self.chrome_tick
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32())
+            .min(0.25);
+        self.chrome_tick = Some(now);
+        let since = now.duration_since(self.chrome_motion).as_secs_f32();
+        self.chrome_opacity = chrome_opacity(self.chrome_opacity, since, &hold, dt);
+        if self.chrome_opacity > 0.0 && self.chrome_opacity < 1.0 {
+            ctx.request_repaint();
+        }
+        self.chrome_opacity
+    }
+
+    /// A drawer, the menu, a popup or a dialog is open: the chrome
+    /// stays (design 3.2).
+    fn chrome_popup_open(&self, ctx: &egui::Context) -> bool {
+        self.menu.is_some()
+            || egui::Popup::is_any_open(ctx)
+            || self.settings_panel_open
+            || self.player.panel_open
+            || self.manual_open
+            || self.mix_panel_open
+            || self.kit_editor.is_some()
+            || self.postcard_dialog.is_some()
+            || self.epilepsy_prompt.is_some()
+    }
+
     /// The settings panel (§4.5) — two columns as a side panel; egui
     /// owns the chrome (V4PLAN: that's a feature, not a deviation).
     pub(crate) fn ui_settings_panel(&mut self, ctx: &egui::Context) {
@@ -717,6 +770,23 @@ impl Shell {
                 }
             });
         ui.checkbox(&mut self.settings.show_pin_button, "Pin button");
+        // design 3.2: `Controls: auto-hide | always`
+        let mut autohide = self.settings.controls_autohide;
+        egui::ComboBox::from_label("Controls")
+            .selected_text(if autohide { "Auto-hide" } else { "Always" })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut autohide, true, "Auto-hide");
+                ui.selectable_value(&mut autohide, false, "Always");
+            })
+            .response
+            .on_hover_text(
+                "Auto-hide: the strip and the rail leave the picture 2.5 s \
+                 after\nthe pointer stops, while a signal plays, and come \
+                 back when it moves");
+        if autohide != self.settings.controls_autohide {
+            self.settings.controls_autohide = autohide;
+            self.actions.push(UiAction::SaveSettings);
+        }
         ui.checkbox(&mut self.settings.track_notifications,
                     "Track notifications")
             .on_hover_text(

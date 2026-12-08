@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The docked chrome of the full window (design 3.1 and 3.6, items 22
-//! to 25): the strip along the top, the rail along the bottom, 76 px
-//! together, and the control kinds they are made of: the lamp toggle,
-//! the icon button and the chip.
+//! The chrome of the full window (design 3.1, 3.2 and 3.6, items 22 to
+//! 26): the strip along the top and the rail along the bottom, lying
+//! over the scope as `egui::Area`s and leaving it when the pointer
+//! rests, and the control kinds they are made of: the lamp toggle, the
+//! icon button and the chip.
 //!
 //! Everything here is a free function over a palette and a plain model
 //! that hands back what was pressed, so a headless egui pass can draw
-//! and measure it without a Shell, and so moving the strip or the rail
-//! into an `egui::Area` later (item 26) changes only where its Ui
-//! comes from.
+//! and measure it without a Shell.
 //!
 //! Not to be confused with `crate::rail::Rail`, the slider widget; the
 //! rail's seek hairline is one of those.
@@ -69,25 +68,120 @@ pub(crate) fn label_job(text: &str, color: Color32) -> LayoutJob {
     job
 }
 
-/// The strip's docked panel: exactly `STRIP_HEIGHT`, no frame (a
-/// frame's stroke would add to the height); the strip draws its own
-/// bottom rule.
-pub(crate) fn strip_panel(palette: &Palette) -> egui::TopBottomPanel {
-    egui::TopBottomPanel::top("strip")
-        .resizable(false)
-        .show_separator_line(false)
-        .exact_height(STRIP_HEIGHT)
-        .frame(egui::Frame::NONE.fill(palette.surface))
+/// The strip's bar over the scope: its top `STRIP_HEIGHT` rows.
+pub(crate) fn strip_bar(scope: Rect) -> Rect {
+    Rect::from_min_size(scope.min, vec2(scope.width(), STRIP_HEIGHT))
 }
 
-/// The rail's docked panel: exactly `RAIL_HEIGHT`, no frame (a frame's
-/// stroke would add to the height), the seek hairline is its top rule.
-pub(crate) fn rail_panel(palette: &Palette) -> egui::TopBottomPanel {
-    egui::TopBottomPanel::bottom("rail")
-        .resizable(false)
-        .show_separator_line(false)
-        .exact_height(RAIL_HEIGHT)
-        .frame(egui::Frame::NONE.fill(palette.surface))
+/// The rail's bar over the scope: its bottom `RAIL_HEIGHT` rows.
+pub(crate) fn rail_bar(scope: Rect) -> Rect {
+    Rect::from_min_max(pos2(scope.left(), scope.bottom() - RAIL_HEIGHT),
+                       scope.max)
+}
+
+/// The strip or the rail as an `egui::Area` over the scope (item 26):
+/// `bar` filled with `fill`, everything in it at `opacity`. Nothing is
+/// shown at opacity 0, so the picture under it takes the pointer. The
+/// area is exactly `bar`, so it occludes the scope there and nowhere
+/// else.
+pub(crate) fn chrome_area<R>(ctx: &egui::Context, id: &'static str, bar: Rect,
+                             fill: Color32, opacity: f32,
+                             add_contents: impl FnOnce(&mut Ui) -> R)
+                             -> Option<R> {
+    if opacity <= 0.0 {
+        return None;
+    }
+    Some(egui::Area::new(Id::new(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(bar.min)
+        .movable(false)
+        .default_size(bar.size())
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.set_opacity(opacity.min(1.0));
+            ui.set_clip_rect(bar);
+            ui.painter().rect_filled(bar, 0.0, fill);
+            let inner = ui.scope_builder(UiBuilder::new().id_salt(id)
+                .max_rect(bar), add_contents).inner;
+            ui.expand_to_include_rect(bar);
+            inner
+        }).inner)
+}
+
+/// The strip's and the rail's fill (design 3.2): `surface` at 0.92 with
+/// glass off; with glass on, the pane's tint plus 0.25, held to
+/// 0.55..=0.94, so the chrome is the pane's own sheet, a little denser.
+pub(crate) fn chrome_fill(surface: Color32, glass_tint: Option<f32>) -> Color32 {
+    let alpha = match glass_tint {
+        None => 0.92,
+        Some(tint) => (tint + 0.25).clamp(0.55, 0.94),
+    };
+    Color32::from_rgba_unmultiplied(surface.r(), surface.g(), surface.b(),
+                                    (alpha * 255.0f32).round() as u8)
+}
+
+/// The chrome leaves the window this long after the pointer last moved
+/// (design 3.2).
+pub(crate) const HIDE_AFTER: f32 = 2.5;
+/// It comes back in this long on any motion (design 3.2).
+pub(crate) const REVEAL_SECONDS: f32 = 0.12;
+/// The fade out, once it starts. The design names no length; this is
+/// this build's choice.
+pub(crate) const FADE_SECONDS: f32 = 0.3;
+
+/// What keeps the strip and the rail up whatever the pointer does
+/// (design 3.2).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChromeHold {
+    /// `controls_autohide`; false is `Controls: always`
+    pub autohide: bool,
+    /// a signal moves the beam: a silent or paused scope has nothing
+    /// to watch, so the chrome stays
+    pub signal_live: bool,
+    pub over_chrome: bool,
+    /// a drawer, the menu, a popup or a dialog
+    pub popup_open: bool,
+    pub text_focus: bool,
+}
+
+impl ChromeHold {
+    fn holds(&self) -> bool {
+        !self.autohide || !self.signal_live || self.over_chrome
+            || self.popup_open || self.text_focus
+    }
+}
+
+/// Whether the chrome should be up, `since_motion` seconds after the
+/// pointer last moved.
+pub(crate) fn chrome_wanted(since_motion: f32, hold: &ChromeHold) -> bool {
+    hold.holds() || since_motion < HIDE_AFTER
+}
+
+/// The chrome's opacity one frame on: from `previous`, `dt` seconds
+/// later. Up runs 0 to 1 in `REVEAL_SECONDS`, down runs 1 to 0 in
+/// `FADE_SECONDS`, so a reveal starts from wherever a fade had got to.
+pub(crate) fn chrome_opacity(previous: f32, since_motion: f32,
+                             hold: &ChromeHold, dt: f32) -> f32 {
+    let dt = dt.max(0.0);
+    if chrome_wanted(since_motion, hold) {
+        (previous + dt / REVEAL_SECONDS).min(1.0)
+    } else {
+        (previous - dt / FADE_SECONDS).max(0.0)
+    }
+}
+
+/// The part of the scope the chrome leaves bare at `opacity`: what is
+/// written on the picture (the track card, stats, the quiet line, the
+/// toast) sits in here, so the strip and the rail never cover it.
+pub(crate) fn uncovered(scope: Rect, opacity: f32, rail: bool) -> Rect {
+    let opacity = opacity.clamp(0.0, 1.0);
+    let mut rect = scope;
+    rect.min.y += STRIP_HEIGHT * opacity;
+    if rail {
+        rect.max.y -= RAIL_HEIGHT * opacity;
+    }
+    rect
 }
 
 /// The row's controls: `CONTROL` high, centred in a bar of `height`.
@@ -853,12 +947,155 @@ mod tests {
         }
     }
 
-    /// Every widget the pass registered inside `area`.
+    /// Every widget the pass registered inside `area`, on any layer,
+    /// but the chrome areas' own (an interactable area senses clicks
+    /// across the whole of itself).
     fn widgets_in(ctx: &egui::Context, area: Rect) -> Vec<egui::WidgetRect> {
-        ctx.viewport(|viewport| viewport.this_pass.widgets
-            .get_layer(egui::LayerId::background())
-            .filter(|widget| area.contains_rect(widget.rect))
+        let own = [Id::new("strip").with("move"), Id::new("rail").with("move")];
+        ctx.viewport(|viewport| viewport.this_pass.widgets.layers()
+            .flat_map(|(_, widgets)| widgets.iter())
+            .filter(|widget| !own.contains(&widget.id)
+                && area.contains_rect(widget.rect))
             .cloned().collect())
+    }
+
+    /// What senses a click or a drag inside `area`.
+    fn controls_in(ctx: &egui::Context, area: Rect) -> Vec<egui::WidgetRect> {
+        widgets_in(ctx, area).into_iter()
+            .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
+            .collect()
+    }
+
+    /// One frame of the full window.
+    struct Shown {
+        scope: Rect,
+        /// the strip's and the rail's areas as egui keeps them, while
+        /// they are shown
+        strip: Option<Rect>,
+        rail: Option<Rect>,
+        strip_controls: Vec<egui::WidgetRect>,
+        rail_controls: Vec<egui::WidgetRect>,
+        scope_hovered: bool,
+        strip_events: Vec<StripEvent>,
+        rail_events: Vec<RailEvent>,
+        output: egui::FullOutput,
+    }
+
+    /// One frame laid out as the shell lays it: the scope a frameless
+    /// CentralPanel, the strip and (given a model) the rail over it at
+    /// `opacity`.
+    fn window_frame(ctx: &egui::Context, raw: egui::RawInput, opacity: f32,
+                    strip_model: &StripModel, rail_model: Option<&RailModel>)
+                    -> Shown {
+        let palette = crate::theme::palette("blossom-dark");
+        let mut shown = Shown {
+            scope: Rect::NOTHING, strip: None, rail: None,
+            strip_controls: Vec::new(), rail_controls: Vec::new(),
+            scope_hovered: false, strip_events: Vec::new(),
+            rail_events: Vec::new(), output: Default::default(),
+        };
+        let (mut strip_up, mut rail_up) = (false, false);
+        shown.output = ctx.run(raw, |ctx| {
+            let area = ctx.available_rect();
+            egui::CentralPanel::default().frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    shown.scope = ui.max_rect();
+                    shown.scope_hovered = ui.interact(shown.scope,
+                        ui.id().with("scope"), Sense::click_and_drag())
+                        .hovered();
+                });
+            let fill = chrome_fill(palette.surface, None);
+            let mut ids = Default::default();
+            strip_up = chrome_area(ctx, "strip", strip_bar(area), fill,
+                                   opacity, |ui| {
+                shown.strip_events = strip(ui, &palette, strip_model, &mut ids);
+            }).is_some();
+            if let Some(model) = rail_model {
+                rail_up = chrome_area(ctx, "rail", rail_bar(area), fill,
+                                      opacity, |ui| {
+                    shown.rail_events =
+                        rail(ui, &palette, Color32::GREEN, model, &mut ids);
+                }).is_some();
+            }
+            shown.strip_controls = controls_in(ctx, strip_bar(area));
+            if rail_model.is_some() {
+                shown.rail_controls = controls_in(ctx, rail_bar(area));
+            }
+        });
+        let area_rect = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id)));
+        shown.strip = area_rect("strip").filter(|_| strip_up);
+        shown.rail = area_rect("rail").filter(|_| rail_up);
+        shown
+    }
+
+    /// Three frames of the same input, the last kept: an area's first
+    /// frame is egui's invisible sizing pass, and what the pointer is
+    /// over is decided from the frame before.
+    fn settled(ctx: &egui::Context, raw: egui::RawInput, opacity: f32,
+               strip_model: &StripModel, rail_model: Option<&RailModel>)
+               -> Shown {
+        for _ in 0..2 {
+            let _ = window_frame(ctx, raw.clone(), opacity, strip_model,
+                                 rail_model);
+        }
+        window_frame(ctx, raw, opacity, strip_model, rail_model)
+    }
+
+    /// Nothing painted is cut by its clip, and what egui elided ends
+    /// in `…`: the eye sees no glyph sliced through.
+    fn assert_nothing_cut(shown: &Shown, at: &str) {
+        for text in painted_text(&shown.output) {
+            assert!(text.clip.expand(0.5).contains_rect(text.rect),
+                    "`{}` cut by its clip at {at}: {:?} in {:?}",
+                    text.text, text.rect, text.clip);
+            if text.elided {
+                assert!(text.text.ends_with('…'),
+                        "`{}` elided without `…` at {at}", text.text);
+            }
+        }
+    }
+
+    /// A piece of painted text: where it lands, the clip it is painted
+    /// under, what its glyphs read (`…` and all), and whether egui
+    /// elided it.
+    #[derive(Debug)]
+    struct Painted {
+        rect: Rect,
+        clip: Rect,
+        text: String,
+        elided: bool,
+    }
+
+    fn painted_text(output: &egui::FullOutput) -> Vec<Painted> {
+        fn walk(shape: &egui::Shape, clip: Rect, out: &mut Vec<Painted>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(Painted {
+                    rect: text.galley.rect.translate(text.pos.to_vec2()),
+                    clip,
+                    text: text.galley.rows.iter()
+                        .flat_map(|row| row.glyphs.iter().map(|g| g.chr))
+                        .collect(),
+                    elided: text.galley.elided,
+                }),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, clip, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, clipped.clip_rect, &mut out);
+        }
+        out
+    }
+
+    fn moved_to(width: f32, height: f32, at: egui::Pos2) -> egui::RawInput {
+        let mut raw = input(width, height);
+        raw.events = vec![egui::Event::PointerMoved(at)];
+        raw
     }
 
     fn local_model(title: &str) -> RailModel<'_> {
@@ -875,61 +1112,6 @@ mod tests {
                 repeat: "all".into(), list_open: false,
                 seek: Some((83.0, 296.0)),
             }),
-        }
-    }
-
-    #[test]
-    fn the_rail_is_40_high_and_its_controls_share_one_top_edge() {
-        let ctx = context();
-        let long = "galore ".repeat(40);
-        for width in [480.0, 640.0, 980.0, 1600.0] {
-            let mut rail_rect = Rect::NOTHING;
-            let mut scope = Rect::NOTHING;
-            let _ = ctx.run(input(width, 640.0), |ctx| {
-                let palette = crate::theme::palette("blossom-dark");
-                let mut ids = Default::default();
-                rail_rect = rail_panel(&palette).show(ctx, |ui| {
-                    rail(ui, &palette, Color32::GREEN, &local_model(&long),
-                         &mut ids);
-                }).response.rect;
-                // the shell's scope panel is frameless too
-                scope = egui::CentralPanel::default().frame(egui::Frame::NONE)
-                    .show(ctx, |ui| ui.max_rect()).inner;
-                let controls: Vec<_> = widgets_in(ctx, rail_rect).into_iter()
-                    .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
-                    .collect();
-                // (labels are selectable, so they sense too: the seek is
-                // told apart by sitting in the band on the top edge)
-                let seek: Vec<_> = controls.iter()
-                    .filter(|w| w.rect.top() == rail_rect.top()
-                        && w.rect.height() <= SEEK_BAND).collect();
-                assert_eq!(seek.len(), 1, "one seek hairline at {width}");
-                assert_eq!(seek[0].rect.top(), rail_rect.top());
-                assert_eq!(seek[0].rect.width(), width, "seek spans the window");
-                let row: Vec<_> = controls.iter()
-                    .filter(|w| w.rect.height() >= CONTROL).collect();
-                // previous, play, next, vacuum, volume, shuffle, repeat,
-                // list (the title may be elided but is a label, not a
-                // control)
-                assert_eq!(row.len(), 8, "rail controls at {width}");
-                for widget in &row {
-                    assert_eq!(widget.rect.height(), CONTROL);
-                    assert_eq!(widget.rect.top(),
-                               rail_rect.top() + (RAIL_HEIGHT - CONTROL) / 2.0,
-                               "one top edge at {width}: {:?}", widget.rect);
-                    assert!(widget.rect.right() <= width - INSET + 0.01);
-                }
-                let squares = row.iter()
-                    .filter(|w| w.rect.width() == CONTROL).count();
-                assert_eq!(squares, 6, "six 28x28 icon buttons");
-                assert_eq!(row.iter()
-                    .filter(|w| w.rect.width() == CHIP_WIDTH).count(), 1,
-                    "the volume chip is 84 wide");
-            });
-            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
-            assert_eq!(rail_rect.bottom(), 640.0);
-            assert_eq!(scope.bottom(), 640.0 - RAIL_HEIGHT,
-                       "the scope ends at the rail");
         }
     }
 
@@ -958,62 +1140,250 @@ mod tests {
               "Built-in Audio Analog Stereo".into())]
     }
 
+    /// Item 26: the scope is the window; the strip is its top 36 rows
+    /// and the rail its bottom 40, as areas over it.
     #[test]
-    fn strip_and_rail_are_76_together_and_the_strip_is_one_row() {
+    fn the_scope_is_the_whole_window_and_the_chrome_lies_over_it() {
+        let ctx = context();
+        let targets = targets();
+        let deck = local_model("galore");
+        for (width, height) in [(900.0, 640.0), (980.0, 700.0), (1600.0, 900.0)] {
+            let shown = settled(&ctx, input(width, height), 1.0,
+                                &strip_model(&targets), Some(&deck));
+            assert_eq!(shown.scope, Rect::from_min_size(egui::Pos2::ZERO,
+                vec2(width, height)), "the scope is the window at {width}");
+            assert_eq!(shown.strip, Some(Rect::from_min_size(egui::Pos2::ZERO,
+                vec2(width, STRIP_HEIGHT))), "the strip at {width}");
+            assert_eq!(shown.rail, Some(Rect::from_min_max(
+                pos2(0.0, height - RAIL_HEIGHT), pos2(width, height))),
+                "the rail at {width}");
+            assert!(!shown.strip_controls.is_empty()
+                    && !shown.rail_controls.is_empty());
+        }
+        assert_eq!(STRIP_HEIGHT + RAIL_HEIGHT, 76.0);
+    }
+
+    /// Item 26: where the chrome lies the pointer is the chrome's, even
+    /// between its controls; with the chrome gone nothing of it is left
+    /// to press and the scope has the pointer there again.
+    #[test]
+    fn the_chrome_takes_the_pointer_where_it_lies_and_gives_it_back_gone() {
+        let ctx = context();
+        let targets = targets();
+        let model = strip_model(&targets);
+        let deck = local_model("galore");
+        // inside each bar's end inset, where no control is, and clear of
+        // the window's edge by more than egui's 5 px pointer radius (a
+        // pointer circle that leaves the area lets egui look behind it)
+        for at in [pos2(7.0, STRIP_HEIGHT / 2.0), pos2(7.0, 640.0 - 12.0)] {
+            let shown = settled(&ctx, moved_to(980.0, 640.0, at), 1.0,
+                                &model, Some(&deck));
+            assert!(!shown.scope_hovered, "the chrome covers {at:?}");
+            let gone = settled(&ctx, moved_to(980.0, 640.0, at), 0.0,
+                               &model, Some(&deck));
+            assert_eq!((gone.strip, gone.rail), (None, None));
+            assert!(gone.strip_controls.is_empty()
+                    && gone.rail_controls.is_empty(), "nothing left to press");
+            assert!(gone.scope_hovered, "the scope has {at:?} back");
+        }
+        let middle = settled(&ctx, moved_to(980.0, 640.0, pos2(490.0, 320.0)),
+                             1.0, &model, Some(&deck));
+        assert!(middle.scope_hovered, "the picture between them is the scope's");
+    }
+
+    fn live() -> ChromeHold {
+        ChromeHold { autohide: true, signal_live: true, over_chrome: false,
+                     popup_open: false, text_focus: false }
+    }
+
+    /// The opacity after `frames` steps of `dt` seconds from `from`, the
+    /// pointer having last moved `since` seconds before the first.
+    fn run_fade(from: f32, since: f32, hold: &ChromeHold, dt: f32,
+                frames: usize) -> f32 {
+        (1..=frames).fold(from, |opacity, frame| chrome_opacity(
+            opacity, since + frame as f32 * dt, hold, dt))
+    }
+
+    /// Item 26 and design 3.2: up for 2.5 s after the pointer stops,
+    /// then gone; back in 120 ms on motion.
+    #[test]
+    fn the_chrome_leaves_after_2_5_s_and_returns_in_120_ms() {
+        assert_eq!((HIDE_AFTER, REVEAL_SECONDS), (2.5, 0.12));
+        let dt = 0.01;
+        // 2.49 s after the last motion: whole
+        assert_eq!(run_fade(1.0, 0.0, &live(), dt, 249), 1.0);
+        // half of the fade gone at 2.5 + 0.15 s, all of it by 2.8 s
+        let half = run_fade(1.0, 0.0, &live(), dt, 265);
+        assert!((half - 0.5).abs() < 0.05, "{half}");
+        assert_eq!(run_fade(1.0, 0.0, &live(), dt, 285), 0.0);
+        // motion: from nothing, half way in 60 ms, whole in 120 ms
+        let back = run_fade(0.0, 0.0, &live(), dt, 6);
+        assert!((back - 0.5).abs() < 1e-3, "{back}");
+        assert!(run_fade(0.0, 0.0, &live(), dt, 12) > 0.999);
+        assert_eq!(run_fade(0.0, 0.0, &live(), dt, 13), 1.0);
+        // a reveal starts from wherever the fade had got to
+        assert!((run_fade(0.5, 0.0, &live(), dt, 6) - 1.0).abs() < 1e-3);
+    }
+
+    /// Design 3.2: over the chrome, a drawer or popup open, a text field
+    /// focused, the scope silent or paused, or `Controls: always`, the
+    /// chrome stays, and comes back if it had gone.
+    #[test]
+    fn the_chrome_stays_while_anything_holds_it() {
+        let holds = [
+            ChromeHold { over_chrome: true, ..live() },
+            ChromeHold { popup_open: true, ..live() },
+            ChromeHold { text_focus: true, ..live() },
+            ChromeHold { signal_live: false, ..live() },
+            ChromeHold { autohide: false, ..live() },
+        ];
+        for hold in &holds {
+            assert_eq!(run_fade(1.0, 60.0, hold, 1.0 / 60.0, 600), 1.0,
+                       "{hold:?}");
+            assert_eq!(run_fade(0.0, 60.0, hold, 0.01, 13), 1.0, "{hold:?}");
+        }
+        // and nothing holding, long after the last motion, it is gone
+        assert_eq!(run_fade(1.0, 60.0, &live(), 1.0 / 60.0, 30), 0.0);
+    }
+
+    /// Design 3.2: `surface` at 0.92 with glass off; with glass on the
+    /// pane's tint plus 0.25, held to 0.55..=0.94.
+    #[test]
+    fn the_chrome_fill_follows_the_glass() {
+        let surface = crate::theme::palette("blossom-dark").surface;
+        let alpha = |tint| chrome_fill(surface, tint).a();
+        assert_eq!(alpha(None), 235);       // 0.92
+        assert_eq!(alpha(Some(0.5)), 191);  // 0.75
+        assert_eq!(alpha(Some(0.1)), 140);  // 0.35, held at 0.55
+        assert_eq!(alpha(Some(0.95)), 240); // 1.20, held at 0.94
+        let [r, g, b, _] = chrome_fill(surface, None).to_srgba_unmultiplied();
+        for (got, want) in [(r, surface.r()), (g, surface.g()), (b, surface.b())] {
+            assert!(got.abs_diff(want) <= 1, "the fill is the surface");
+        }
+    }
+
+    /// Item 26: the quiet line and the toast are painted where the
+    /// chrome leaves the picture bare: above the rail while it shows,
+    /// the toast a clear row over the line, and back down when it goes.
+    #[test]
+    fn the_toast_and_the_quiet_line_sit_above_the_rail() {
+        let ctx = context();
+        for opacity in [1.0, 0.0] {
+            let mut toast = Rect::NOTHING;
+            let mut scope = Rect::NOTHING;
+            let output = ctx.run(input(980.0, 640.0), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        scope = ui.max_rect();
+                        let picture = uncovered(scope, opacity, true);
+                        crate::on_picture::quiet_line(ui.painter(), picture,
+                            "no signal · Built-in Audio Analog Stereo");
+                        let text = ui.painter().layout_no_wrap(
+                            "saved phosphor-0001.png".into(),
+                            FontId::monospace(12.0), Color32::WHITE);
+                        toast = crate::on_picture::toast_rect(picture,
+                                                              text.size());
+                    });
+            });
+            let quiet = painted_text(&output).into_iter()
+                .find(|text| text.text.starts_with("no signal"))
+                .expect("the quiet line is painted");
+            let floor = if opacity > 0.0 { rail_bar(scope).top() }
+                        else { scope.bottom() };
+            assert!(quiet.rect.bottom() <= floor - 18.0 + 0.5,
+                    "the line over the floor at {opacity}: {:?}", quiet.rect);
+            assert!(quiet.rect.bottom() >= floor - 18.0 - 0.5,
+                    "and no higher at {opacity}: {:?}", quiet.rect);
+            assert!(toast.bottom() < quiet.rect.top(),
+                    "the toast clear of the line at {opacity}: {toast:?}");
+            assert!(toast.top() > STRIP_HEIGHT);
+        }
+        assert_eq!(uncovered(Rect::from_min_size(egui::Pos2::ZERO,
+            vec2(980.0, 640.0)), 1.0, false).top(), STRIP_HEIGHT,
+            "the track card and the stats start under the strip");
+    }
+
+    #[test]
+    fn the_rail_is_40_high_and_its_controls_share_one_top_edge() {
+        let ctx = context();
+        let long = "galore ".repeat(40);
+        let targets = targets();
+        let deck = local_model(&long);
+        for width in [480.0, 640.0, 980.0, 1600.0] {
+            let shown = settled(&ctx, input(width, 640.0), 1.0,
+                                &strip_model(&targets), Some(&deck));
+            let rail_rect = shown.rail.expect("the rail is up");
+            // (labels are selectable, so they sense too: the seek is
+            // told apart by sitting in the band on the top edge)
+            let seek: Vec<_> = shown.rail_controls.iter()
+                .filter(|w| w.rect.top() == rail_rect.top()
+                    && w.rect.height() <= SEEK_BAND).collect();
+            assert_eq!(seek.len(), 1, "one seek hairline at {width}");
+            assert_eq!(seek[0].rect.width(), width, "seek spans the window");
+            let row: Vec<_> = shown.rail_controls.iter()
+                .filter(|w| w.rect.height() >= CONTROL).collect();
+            // previous, play, next, vacuum, volume, shuffle, repeat,
+            // list (the title may be elided but is a label, not a
+            // control)
+            assert_eq!(row.len(), 8, "rail controls at {width}");
+            for widget in &row {
+                assert_eq!(widget.rect.height(), CONTROL);
+                assert_eq!(widget.rect.top(),
+                           rail_rect.top() + (RAIL_HEIGHT - CONTROL) / 2.0,
+                           "one top edge at {width}: {:?}", widget.rect);
+                assert!(widget.rect.right() <= width - INSET + 0.01);
+            }
+            let squares = row.iter()
+                .filter(|w| w.rect.width() == CONTROL).count();
+            assert_eq!(squares, 6, "six 28x28 icon buttons");
+            assert_eq!(row.iter()
+                .filter(|w| w.rect.width() == CHIP_WIDTH).count(), 1,
+                "the volume chip is 84 wide");
+            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
+            assert_eq!(rail_rect.bottom(), 640.0);
+        }
+    }
+
+    #[test]
+    fn the_strip_is_one_row_of_twelve_at_900_and_up() {
         let ctx = context();
         let targets = targets();
         // the "everything" size class: 900 px and up
         for width in [900.0, 980.0, 1600.0] {
-            let (mut strip_rect, mut rail_rect, mut scope) =
-                (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
-            let _ = ctx.run(input(width, 640.0), |ctx| {
-                let palette = crate::theme::palette("blossom-dark");
-                let mut ids = Default::default();
-                strip_rect = strip_panel(&palette).show(ctx, |ui| {
-                    assert!(strip(ui, &palette, &strip_model(&targets), &mut ids)
-                        .is_empty());
-                }).response.rect;
-                rail_rect = rail_panel(&palette).show(ctx, |ui| {
-                    rail(ui, &palette, Color32::GREEN, &local_model("galore"),
-                         &mut ids);
-                }).response.rect;
-                scope = egui::CentralPanel::default().frame(egui::Frame::NONE)
-                    .show(ctx, |ui| ui.max_rect()).inner;
-                let controls: Vec<_> = widgets_in(ctx, strip_rect).into_iter()
-                    .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
-                    .collect();
-                // LIVE, source, mode, three readouts, six icon buttons
-                // (snapshot, clip, float, mini, help, settings)
-                assert_eq!(controls.len(), 12, "strip controls at {width}");
-                for widget in &controls {
-                    assert_eq!(widget.rect.height(), CONTROL,
-                               "one height at {width}: {:?}", widget.rect);
-                    assert_eq!(widget.rect.top(),
-                               (STRIP_HEIGHT - CONTROL) / 2.0,
-                               "one top edge at {width}: {:?}", widget.rect);
-                    assert!(widget.rect.left() >= INSET - 0.01
-                            && widget.rect.right() <= width - INSET + 0.01,
-                            "inside the strip at {width}: {:?}", widget.rect);
-                }
-                let width_of = |w: f32| controls.iter()
-                    .filter(|c| (c.rect.width() - w).abs() < 0.01).count();
-                assert_eq!(width_of(CONTROL), 6, "28x28 icon buttons");
-                assert_eq!(width_of(CHIP_WIDTH), 3, "84 px readout chips");
-                assert_eq!(width_of(MODE_WIDTH), 1, "the mode chip");
-                let mut sorted = controls.clone();
-                sorted.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
-                for pair in sorted.windows(2) {
-                    assert!(pair[0].rect.right() <= pair[1].rect.left() + 0.01,
-                            "overlap at {width}: {:?}", pair);
-                }
-            });
-            assert_eq!(strip_rect, Rect::from_min_size(egui::Pos2::ZERO,
-                vec2(width, STRIP_HEIGHT)));
-            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
-            assert_eq!(STRIP_HEIGHT + RAIL_HEIGHT, 76.0);
-            assert_eq!(scope, Rect::from_min_max(pos2(0.0, STRIP_HEIGHT),
-                pos2(width, 640.0 - RAIL_HEIGHT)),
-                "the scope gets all but 76 px at {width}");
+            let shown = settled(&ctx, input(width, 640.0), 1.0,
+                                &strip_model(&targets), None);
+            assert!(shown.strip_events.is_empty());
+            let controls = &shown.strip_controls;
+            // LIVE, source, mode, three readouts, six icon buttons
+            // (snapshot, clip, float, mini, help, settings)
+            assert_eq!(controls.len(), 12, "strip controls at {width}");
+            for widget in controls {
+                assert_eq!(widget.rect.height(), CONTROL,
+                           "one height at {width}: {:?}", widget.rect);
+                assert_eq!(widget.rect.top(),
+                           (STRIP_HEIGHT - CONTROL) / 2.0,
+                           "one top edge at {width}: {:?}", widget.rect);
+                assert!(widget.rect.left() >= INSET - 0.01
+                        && widget.rect.right() <= width - INSET + 0.01,
+                        "inside the strip at {width}: {:?}", widget.rect);
+            }
+            let width_of = |w: f32| controls.iter()
+                .filter(|c| (c.rect.width() - w).abs() < 0.01).count();
+            assert_eq!(width_of(CONTROL), 6, "28x28 icon buttons");
+            assert_eq!(width_of(CHIP_WIDTH), 3, "84 px readout chips");
+            assert_eq!(width_of(MODE_WIDTH), 1, "the mode chip");
+            let mut sorted = controls.clone();
+            sorted.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+            for pair in sorted.windows(2) {
+                assert!(pair[0].rect.right() <= pair[1].rect.left() + 0.01,
+                        "overlap at {width}: {:?}", pair);
+            }
+            assert_eq!(shown.strip.map(|rect| rect.height()), Some(STRIP_HEIGHT));
+            // at 900 the BEAM chip's value is cut 2 px by the left
+            // group's clip: the size classes (item 27) end that
+            if width > 900.0 {
+                assert_nothing_cut(&shown, &format!("{width}"));
+            }
         }
     }
 
@@ -1021,43 +1391,33 @@ mod tests {
     fn a_narrow_strip_cuts_the_readouts_and_keeps_its_buttons() {
         let ctx = context();
         let targets = targets();
-        let _ = ctx.run(input(560.0, 400.0), |ctx| {
-            let palette = crate::theme::palette("basalt");
-            let mut ids = Default::default();
-            let rect = strip_panel(&palette).show(ctx, |ui| {
-                strip(ui, &palette, &strip_model(&targets), &mut ids);
-            }).response.rect;
-            assert_eq!(rect.height(), STRIP_HEIGHT);
-            let squares: Vec<_> = widgets_in(ctx, rect).into_iter()
-                .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).collect();
-            assert_eq!(squares.len(), 6);
-            for widget in squares {
-                assert!(widget.rect.right() <= 560.0 - INSET + 0.01);
-                assert_eq!(widget.interact_rect, widget.rect, "not clipped");
-            }
-        });
+        let shown = settled(&ctx, input(560.0, 400.0), 1.0,
+                            &strip_model(&targets), None);
+        let squares: Vec<_> = shown.strip_controls.iter()
+            .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).collect();
+        assert_eq!(squares.len(), 6);
+        for widget in squares {
+            assert!(widget.rect.right() <= 560.0 - INSET + 0.01);
+            assert_eq!(widget.interact_rect, widget.rect, "not clipped");
+        }
     }
 
     #[test]
     fn an_external_player_gets_the_same_rail_without_the_deck() {
         let ctx = context();
-        let _ = ctx.run(input(980.0, 640.0), |ctx| {
-            let palette = crate::theme::palette("basalt");
-            let model = RailModel {
-                art: None, can_control: false, playing: false,
-                play_hover: "Play/pause", title: "galore",
-                artist: Some("Oklou"), hover: "via Spotify", local: None,
-            };
-            let mut ids = Default::default();
-            let rect = rail_panel(&palette).show(ctx, |ui| {
-                assert!(rail(ui, &palette, Color32::GREEN, &model, &mut ids)
-                    .is_empty());
-            }).response.rect;
-            assert_eq!(rect.height(), RAIL_HEIGHT);
-            let squares = widgets_in(ctx, rect).iter()
-                .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).count();
-            assert_eq!(squares, 3, "previous, play, next only");
-        });
+        let targets = targets();
+        let model = RailModel {
+            art: None, can_control: false, playing: false,
+            play_hover: "Play/pause", title: "galore",
+            artist: Some("Oklou"), hover: "via Spotify", local: None,
+        };
+        let shown = settled(&ctx, input(980.0, 640.0), 1.0,
+                            &strip_model(&targets), Some(&model));
+        assert!(shown.rail_events.is_empty());
+        assert_eq!(shown.rail.map(|rect| rect.height()), Some(RAIL_HEIGHT));
+        let squares = shown.rail_controls.iter()
+            .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).count();
+        assert_eq!(squares, 3, "previous, play, next only");
     }
 
     #[test]

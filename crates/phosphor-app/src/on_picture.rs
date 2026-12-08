@@ -75,6 +75,15 @@ pub(crate) fn quiet_line(painter: &Painter, area: Rect, text: &str) {
         galley, Color32::PLACEHOLDER);
 }
 
+/// The toast's box for text of `text` size: centred one clear row above
+/// the quiet line, which ends 18 px over `area`'s bottom edge (at 30 the
+/// toast was drawn over it, seen on the stage). `area` is the picture
+/// the chrome leaves bare, so both sit above the rail while it shows.
+pub(crate) fn toast_rect(area: Rect, text: egui::Vec2) -> Rect {
+    Rect::from_center_size(pos2(area.center().x, area.max.y - 56.0),
+                           text + vec2(18.0, 10.0))
+}
+
 pub(crate) fn artist_of(subtitle: &str) -> Option<&str> {
     let head = subtitle.split("  ·  ").next().unwrap_or("");
     if head.starts_with("via ") {

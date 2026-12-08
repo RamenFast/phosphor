@@ -700,6 +700,16 @@ pub struct Shell {
     segments_per_second: f64,
     pub(crate) capture_on: bool,
     pub(crate) beam_source: BeamSource,
+    /// a signal moves the beam: capture or a playing file, not asleep
+    /// (the chrome hides only then, design 3.2)
+    pub(crate) signal_live: bool,
+    /// when the pointer last moved inside the window
+    pub(crate) chrome_motion: Instant,
+    /// the strip's and the rail's opacity, and when it was last stepped
+    pub(crate) chrome_opacity: f32,
+    pub(crate) chrome_tick: Option<Instant>,
+    /// the pointer is hidden with the chrome (design 3.2)
+    cursor_hidden: bool,
 }
 
 impl Shell {
@@ -858,6 +868,11 @@ impl Shell {
             segments_per_second: 0.0,
             capture_on: false,
             beam_source: BeamSource::Silent,
+            signal_live: false,
+            chrome_motion: Instant::now(),
+            chrome_opacity: 1.0,
+            chrome_tick: None,
+            cursor_hidden: false,
         })
     }
 
@@ -1991,6 +2006,22 @@ impl Shell {
     pub(crate) fn toast_now(&mut self, message: impl Into<String>) {
         self.toast = Some((message.into(), Instant::now()));
         self.chrome_dirty = true;
+    }
+
+    /// The pointer hides with the chrome (design 3.2): hidden while the
+    /// strip and the rail are wholly gone and the pointer is inside the
+    /// window, shown again with them. The mini keeps its pointer.
+    /// Applied on change only, straight on the window: this loop does
+    /// not hand egui's cursor to winit.
+    fn hide_cursor_with_chrome(&mut self, graphics: &Graphics,
+                               hide_chrome: bool) {
+        let inside = graphics.egui_ctx.input(|input| input.pointer.has_pointer());
+        let hidden = !hide_chrome && self.float.is_none()
+            && self.chrome_opacity <= 0.0 && inside;
+        if hidden != self.cursor_hidden {
+            graphics.window.set_cursor_visible(!hidden);
+            self.cursor_hidden = hidden;
+        }
     }
 
     /// Export the playing file as a .phos postcard on a worker thread.
@@ -3408,12 +3439,15 @@ impl Shell {
             if asleep != was_asleep {
                 self.chrome_dirty = true;
             }
+            self.signal_live = !asleep;
             !asleep
         } else if self.fade_out_frames_remaining > 0 {
             // capture off: fade the glow, then truly stop (zero CPU)
+            self.signal_live = false;
             self.fade_out_frames_remaining -= 1;
             true
         } else {
+            self.signal_live = false;
             self.render_loop_active = false;
             false
         } || visitor_active || self.compose_drawing
@@ -3683,18 +3717,6 @@ impl Shell {
         let full_output = egui_ctx.run(raw_input, |ctx| {
             self.apply_ui_style(ctx);
             if !hide_chrome {
-                // the strip: one 36 px row at the top (design 3.1, item
-                // 25); 76 px with the rail, and no state but a loaded
-                // track or a linked player changes that
-                let palette = self.active_palette;
-                crate::controls::strip_panel(&palette)
-                    .show(ctx, |ui| self.ui_strip(ui));
-                // the rail: one 40 px row at the bottom while a track is
-                // loaded or a player is linked (design 3.1, item 23)
-                if self.rail_shown() {
-                    crate::controls::rail_panel(&palette)
-                        .show(ctx, |ui| self.ui_rail(ui));
-                }
                 self.ui_settings_panel(ctx);
             }
             // the playlist opens EVERYWHERE (L) — floating window in
@@ -3713,6 +3735,24 @@ impl Shell {
             // (the bottom status bar is gone — track state lives in the
             //  rail, fps is a scope overlay, transient notes
             //  are on-scope toasts; consolidation per the design pass)
+            // The scope is the whole window but for the docked drawers;
+            // the strip and the rail lie over it (design 3.1, item 26)
+            // and leave it while the pointer rests (3.2)
+            let scope_area = ctx.available_rect();
+            let rail_shown = !hide_chrome && self.rail_shown();
+            let chrome = if hide_chrome {
+                // the mini has no chrome; back in the window it starts
+                // shown and leaves by the usual rule
+                self.chrome_opacity = 1.0;
+                self.chrome_motion = Instant::now();
+                0.0
+            } else {
+                self.chrome_fade(ctx, scope_area, editing)
+            };
+            // what is written on the picture sits where the chrome
+            // leaves it bare
+            let picture = crate::controls::uncovered(
+                scope_area, chrome, rail_shown);
             let central = egui::CentralPanel::default()
                 .frame(egui::Frame::NONE);
             central.show(ctx, |ui| {
@@ -3851,7 +3891,7 @@ impl Shell {
                     // the full window's card: art, title and the line
                     // under it on the picture's scrim, top-left
                     crate::on_picture::track_card(
-                        ui.painter(), scope_rect_out,
+                        ui.painter(), picture,
                         &crate::on_picture::TrackCard {
                             title: &title,
                             subtitle: subtitle.as_deref(),
@@ -3875,7 +3915,7 @@ impl Shell {
                             .map(|t| t.label.clone())
                     });
                     crate::on_picture::quiet_line(
-                        ui.painter(), scope_rect_out,
+                        ui.painter(), picture,
                         &format!("no signal · {label}"));
                     // the resting beam: a real CRT never shows
                     // nothing — with no deflection the electron beam
@@ -3942,7 +3982,7 @@ impl Shell {
                         drops: self.dropped_frames,
                     };
                     crate::on_picture::stats(
-                        ui.painter(), scope_rect_out, mode, &stats, 1.0);
+                        ui.painter(), picture, mode, &stats, 1.0);
                 }
                 // compose: the instruction sits at the centre of the
                 // empty scope in the data style and fades on the first
@@ -3972,16 +4012,11 @@ impl Shell {
                         let galley = painter.layout_no_wrap(
                             message.clone(), egui::FontId::monospace(12.0),
                             self.active_palette.ink);
-                        // one row above the quiet line (`no signal ·
-                        // …`, on_picture::quiet_line, which ends 18 px
-                        // over the scope's bottom edge): at 30 the
-                        // toast was drawn over it (seen on the stage)
-                        let center = egui::pos2(
-                            scope_rect_out.center().x,
-                            scope_rect_out.max.y - 56.0);
-                        let box_rect = egui::Rect::from_center_size(
-                            center,
-                            galley.size() + egui::vec2(18.0, 10.0));
+                        // one row above the quiet line, both above the
+                        // rail while it shows
+                        let box_rect = crate::on_picture::toast_rect(
+                            picture, galley.size());
+                        let center = box_rect.center();
                         let alpha = (opacity * 255.0) as u8;
                         painter.rect_filled(box_rect, 0.0, with_toast_alpha(
                             self.active_palette.surface, alpha));
@@ -3998,8 +4033,23 @@ impl Shell {
                     }
                 }
             });
+            // the strip and the rail over the scope (items 25, 23, 26)
+            if chrome > 0.0 {
+                let fill = crate::controls::chrome_fill(
+                    self.active_palette.surface,
+                    self.settings.scope_glass.then(|| self.live_glass_alpha()));
+                crate::controls::chrome_area(
+                    ctx, "strip", crate::controls::strip_bar(scope_area),
+                    fill, chrome, |ui| self.ui_strip(ui));
+                if rail_shown {
+                    crate::controls::chrome_area(
+                        ctx, "rail", crate::controls::rail_bar(scope_area),
+                        fill, chrome, |ui| self.ui_rail(ui));
+                }
+            }
             self.menu_ui(ctx);
         });
+        self.hide_cursor_with_chrome(graphics, hide_chrome);
         self.scope_rect = scope_rect_out;
 
         // BUGLOG #26: retain button focus for Tab/Enter navigation.

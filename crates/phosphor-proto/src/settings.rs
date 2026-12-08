@@ -79,6 +79,9 @@ pub struct Settings {
     pub gl_supersample: u32,
     pub cairo_resolution: f32,
     pub show_pin_button: bool,
+    /// the strip and the rail leave the scope while the pointer rests
+    /// (design 3.2, `Controls: auto-hide`); false = `always`
+    pub controls_autohide: bool,
     pub show_fps: bool,
     /// the nerd HUD: frame ms (cpu+gpu), p99, drops, segments, rates
     pub show_fps_detail: bool,
@@ -154,6 +157,7 @@ impl Default for Settings {
             gl_supersample: 1,
             cairo_resolution: 1.0,
             show_pin_button: true,
+            controls_autohide: true,
             show_fps: false,
             show_fps_detail: false,
             max_fps: 0,
@@ -251,6 +255,7 @@ const OWNED_KEYS: &[&str] = &[
     "gl_supersample",
     "cairo_resolution",
     "show_pin_button",
+    "controls_autohide",
     "show_fps",
     "show_fps_detail",
     "max_fps",
@@ -420,6 +425,11 @@ impl Settings {
             settings.show_pin_button,
             serde_json::Value::as_bool
         );
+        take!(
+            "controls_autohide",
+            settings.controls_autohide,
+            serde_json::Value::as_bool
+        );
         take!("show_fps", settings.show_fps, serde_json::Value::as_bool);
         take!(
             "show_fps_detail",
@@ -559,6 +569,7 @@ impl Settings {
         map.insert("gl_supersample".into(), self.gl_supersample.into());
         map.insert("cairo_resolution".into(), f(self.cairo_resolution));
         map.insert("show_pin_button".into(), self.show_pin_button.into());
+        map.insert("controls_autohide".into(), self.controls_autohide.into());
         map.insert("show_fps".into(), self.show_fps.into());
         map.insert("show_fps_detail".into(), self.show_fps_detail.into());
         map.insert("max_fps".into(), self.max_fps.into());
@@ -735,6 +746,25 @@ mod tests {
             after.get("precompute_enabled"),
             Some(&serde_json::Value::from(true))
         );
+    }
+
+    /// `controls_autohide` (design 3.2) is on for a fresh install and
+    /// for a file written before it existed, and `always` survives a
+    /// save.
+    #[test]
+    fn controls_autohide_defaults_on_and_round_trips() {
+        let directory = std::env::temp_dir().join("phosphor-proto-settings-autohide");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        assert!(Settings::default().controls_autohide);
+        std::fs::write(&path, r#"{"display_mode": "ring"}"#).unwrap();
+        assert!(Settings::load(&path).controls_autohide);
+        let settings = Settings {
+            controls_autohide: false,
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        assert!(!Settings::load(&path).controls_autohide);
     }
 
     #[test]
