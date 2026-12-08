@@ -26,7 +26,7 @@ Evidence lives next to this file in `docs/dev/desktop-pass-repro/`
   Launcher: `R/logs/run-phosphor.sh`. **seen**
 - Input: one long-lived `vinput` (virtual pointer + keyboard) for the whole
   run. The fullscreen stand-ins log what they receive: a foot terminal running
-  `R/logs/fs-probe.py` (xterm mouse reporting on, every key and click written
+  `R/logs/fs-probe.py.txt` (kept as text: the repo tracks no Python; xterm mouse reporting on, every key and click written
   to a log), and `xev` for the XWayland case (Arc Raiders is XWayland).
 
 ## Part 1a: pin
