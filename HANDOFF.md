@@ -1,5 +1,16 @@
 # Handoff — next session starts here
 
+## v4.12.1 CUT, not published (December 8, 2026 — the scoped player's cover in the rail)
+
+Branch `nexus/desktop-pass`, on top of 4.12.0 (`14b4ba3`). Nothing is pushed or tagged. Feature commit `da188f7`.
+
+- **The rail shows the scoped player's cover.** For a player the beam scopes (Spotify over MPRIS) the rail drew no art; it now decodes the
+  file the MPRIS client already fetched for the track card, once per player and file, from the first track on.
+
+**Not seen:** anywhere. The stage has no MPRIS player on its private bus and plays only a silent paused track; the first look is Ben's.
+
+**Next:** the HDR trial (Ben's desk reports HDR10; SwayFX runs it in SDR), and whatever Ben's first presses of Super+Ctrl+O/P over a game show.
+
 ## v4.12.0 CUT, not published (December 8, 2026 — the grid as a frame, the float's Trace backing)
 
 Branch `nexus/desktop-pass`, on top of 4.11.0 (`29cf349`). Nothing is pushed or tagged. Feature commits `d6cd26f` (graticule), `fe292a6` (Trace).
