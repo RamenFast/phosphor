@@ -138,7 +138,7 @@ impl FloatOp {
                 Some(("float opacity is 0.1..1", "phosphor ctl float opacity 0.85"))
             }
             FloatOp::Strength(value) if !(0.0..=1.0).contains(value) => {
-                Some(("float strength is 0..1", "phosphor ctl float strength 0.45"))
+                Some(("float strength is 0..1", "phosphor ctl float strength 0.6"))
             }
             FloatOp::Inset(x, y) if !(0..=4096).contains(x) || !(0..=4096).contains(y) => Some((
                 "float inset is two distances in pixels, each 0..4096",

@@ -116,7 +116,9 @@ impl Default for Settings {
             float_size: 280,
             float_opacity: 0.85,
             float_backing: "vignette".into(),
-            float_backing_strength: 0.45,
+            // 0.45 read as a grey smudge over a bright picture; 0.6 is
+            // the first step that reads as a lens (stage ladder, 12-07)
+            float_backing_strength: 0.6,
             mini_x: None,
             mini_y: None,
             display_mode: "xy".into(),
