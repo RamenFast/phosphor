@@ -312,7 +312,7 @@ impl GeometryGoal {
 
 /// The shared font stack (IBM Plex + JetBrains Mono + the icon
 /// font) — one definition for the main window AND the menu popup.
-fn phosphor_fonts() -> egui::FontDefinitions {
+pub(crate) fn phosphor_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "plex-sans".into(),
@@ -3125,6 +3125,11 @@ impl Shell {
                     let metadata = self.engine.current_track_metadata()
                         .unwrap_or_default();
                     self.player.duration = metadata.duration;
+                    self.player.track_tags = Some(crate::player::TrackTags {
+                        path: path.clone(),
+                        title: metadata.title.clone(),
+                        artist: metadata.artist.clone(),
+                    });
                     let basename = path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
@@ -3653,9 +3658,15 @@ impl Shell {
                     crate::chrome::instrument_scroll(ui, chrome_height, |ui| {
                     self.ui_toolbar(ui);
                     self.ui_sliders(ui);
-                    self.ui_transport(ui);
                     });
                 });
+                // the rail: one 40 px row at the bottom while a track is
+                // loaded or a player is linked (design 3.1, item 23)
+                if self.rail_shown() {
+                    let palette = self.active_palette;
+                    crate::controls::rail_panel(&palette)
+                        .show(ctx, |ui| self.ui_rail(ui));
+                }
                 self.ui_settings_panel(ctx);
             }
             // the playlist opens EVERYWHERE (L) — floating window in

@@ -23,6 +23,7 @@ mod caps;
 mod chrome;
 mod compose;
 mod control;
+mod controls;
 mod envelope;
 mod exports;
 mod feed;

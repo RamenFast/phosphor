@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The docked chrome of the full window (design 3.1 and 3.6, items 22
+//! to 25): the rail along the bottom, and the control kinds it is made
+//! of: the lamp toggle, the icon button and the chip.
+//!
+//! Everything here is a free function over a palette and a plain model
+//! that hands back what was pressed, so a headless egui pass can draw
+//! and measure it without a Shell, and so moving the rail into an
+//! `egui::Area` later (item 26) changes only where its Ui comes from.
+//!
+//! Not to be confused with `crate::rail::Rail`, the slider widget; the
+//! rail's seek hairline is one of those.
+
+use egui::text::{LayoutJob, TextFormat};
+use egui::{pos2, vec2, Align, Align2, Color32, FontFamily, FontId, Id, Layout,
+           Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder};
+use egui_phosphor::regular as icon;
+
+use crate::theme::{lerp_ink, Palette};
+
+/// The rail: one row along the bottom (design 3.1).
+pub(crate) const RAIL_HEIGHT: f32 = 40.0;
+/// Every control's height, and an icon button's side (design 3.4).
+pub(crate) const CONTROL: f32 = 28.0;
+/// A readout chip's width (item 24).
+pub(crate) const CHIP_WIDTH: f32 = 84.0;
+/// Window inset at the row's ends.
+const INSET: f32 = 12.0;
+/// Between groups; inside a group it is `ITEM_GAP`.
+const GROUP_GAP: f32 = 8.0;
+const ITEM_GAP: f32 = 4.0;
+/// The seek hairline's hit band along the rail's top edge; the row's
+/// controls start below it, so the two never fight for a press.
+const SEEK_BAND: f32 = (RAIL_HEIGHT - CONTROL) / 2.0;
+const ART: f32 = 28.0;
+const GLYPH: f32 = 16.0;
+const LAMP: f32 = 6.0;
+const CHIP_PAD: f32 = 6.0;
+
+/// Label style (design 3.3): mono 11, caps, +0.6 px letter spacing.
+fn label_format(color: Color32) -> TextFormat {
+    TextFormat {
+        font_id: FontId::monospace(11.0),
+        color,
+        extra_letter_spacing: 0.6,
+        valign: Align::Center,
+        ..Default::default()
+    }
+}
+
+/// Data style (design 3.3): mono 12.5.
+pub(crate) fn data_font() -> FontId {
+    FontId::monospace(12.5)
+}
+
+fn label_job(text: &str, color: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(&text.to_uppercase(), 0.0, label_format(color));
+    job
+}
+
+/// The rail's docked panel: exactly `RAIL_HEIGHT`, no frame (a frame's
+/// stroke would add to the height), the seek hairline is its top rule.
+pub(crate) fn rail_panel(palette: &Palette) -> egui::TopBottomPanel {
+    egui::TopBottomPanel::bottom("rail")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_height(RAIL_HEIGHT)
+        .frame(egui::Frame::NONE.fill(palette.surface))
+}
+
+/// The row's controls: `CONTROL` high, centred in a bar of `height`.
+fn row_rect(bar: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(bar.left() + INSET, bar.center().y - CONTROL / 2.0),
+        pos2(bar.right() - INSET, bar.center().y + CONTROL / 2.0))
+}
+
+/// Stone with the two-stroke bevel (the bevel tier of chrome.rs).
+fn bevel(ui: &Ui, palette: &Palette, rect: Rect, pressed: bool, face: Color32) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, face);
+    let hi = Stroke::new(1.0, palette.stone_hi);
+    let lo = Stroke::new(1.0, palette.stone_lo);
+    let (top_left, bottom_right) = if pressed { (lo, hi) } else { (hi, lo) };
+    painter.line_segment([rect.left_top(), rect.right_top()], top_left);
+    painter.line_segment([rect.left_top(), rect.left_bottom()], top_left);
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], bottom_right);
+    painter.line_segment([rect.right_top(), rect.right_bottom()], bottom_right);
+}
+
+fn focus_ring(ui: &Ui, palette: &Palette, rect: Rect, response: &Response) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(2.0), 0.0,
+            Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+    }
+}
+
+/// Kind 2, the icon button: bevel, 28x28, a 16 px glyph. On = the face
+/// tinted 22 % toward the accent and a 2 px accent line along the
+/// bottom.
+pub(crate) fn icon_button(ui: &mut Ui, palette: &Palette, glyph: &str,
+                          on: bool, tooltip: &str) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(CONTROL, CONTROL), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::Button, enabled, on, tooltip));
+    if ui.is_rect_visible(rect) {
+        let pressed = response.is_pointer_button_down_on();
+        let on_mix = ui.ctx().animate_bool(response.id.with("on"), on);
+        let hover = ui.ctx().animate_bool(
+            response.id.with("hover"), response.hovered());
+        let face = lerp_ink(palette.stone, palette.accent,
+                            0.22 * on_mix + 0.10 * hover);
+        bevel(ui, palette, rect, pressed, face);
+        if on_mix > 0.0 {
+            ui.painter().rect_filled(
+                Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0),
+                                   rect.right_bottom()),
+                0.0, palette.accent.gamma_multiply(on_mix));
+        }
+        let nudge = if pressed { vec2(1.0, 1.0) } else { egui::Vec2::ZERO };
+        let ink = if enabled { palette.ink } else { palette.muted };
+        ui.painter().text(rect.center() + nudge, Align2::CENTER_CENTER, glyph,
+                          FontId::proportional(GLYPH), ink);
+        focus_ring(ui, palette, rect, &response);
+    }
+    response.on_hover_text(tooltip)
+}
+
+/// An icon-font glyph at 16 px, as a lamp toggle's label (the vacuum).
+pub(crate) fn glyph_job(glyph: &str) -> LayoutJob {
+    LayoutJob::simple_singleline(glyph.to_string(), FontId::proportional(GLYPH),
+                                 Color32::PLACEHOLDER)
+}
+
+/// Kind 1, the lamp toggle: carved stone, 28 high, a 6 px square lamp
+/// left of the label, `beam` when on and `line_strong` when off.
+/// The label is a job in `Color32::PLACEHOLDER`, so the toggle inks it.
+pub(crate) fn lamp_toggle(ui: &mut Ui, palette: &Palette, beam: Color32,
+                          label: LayoutJob, on: bool, tooltip: &str)
+                          -> Response {
+    let galley = ui.painter().layout_job(label);
+    let width = (10.0 + LAMP + 6.0 + galley.size().x + 10.0).round();
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, CONTROL), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::Checkbox, enabled, on, tooltip));
+    if ui.is_rect_visible(rect) {
+        let pressed = response.is_pointer_button_down_on();
+        let on_mix = ui.ctx().animate_bool(response.id.with("on"), on);
+        palette.carve_with_face(ui.painter(), rect, pressed, 0.0);
+        let nudge = if pressed { vec2(1.0, 1.0) } else { egui::Vec2::ZERO };
+        let lamp = Rect::from_center_size(
+            pos2(rect.left() + 10.0 + LAMP / 2.0, rect.center().y), vec2(LAMP, LAMP));
+        ui.painter().rect_filled(lamp.translate(nudge), 0.0,
+            lerp_ink(palette.line_strong, beam, on_mix));
+        let text = pos2(lamp.right() + 6.0,
+                        rect.center().y - galley.size().y / 2.0) + nudge;
+        ui.painter().galley(text, galley,
+            lerp_ink(palette.ink_2, palette.ink, on_mix));
+        focus_ring(ui, palette, rect, &response);
+    }
+    response.on_hover_text(tooltip)
+}
+
+/// A chip's quantity: its range, its gestures and its readout.
+pub(crate) struct ChipSpec {
+    pub label: &'static str,
+    pub minimum: f64,
+    pub maximum: f64,
+    /// a wheel notch multiplies by 1.08 (wide ranges) instead of adding
+    /// `scroll_step`
+    pub logarithmic: bool,
+    pub scroll_step: f64,
+    /// value units per point of sideways drag
+    pub drag_speed: f64,
+    pub display: fn(f64) -> String,
+    /// what typing means ("71" in a percent chip is 0.71)
+    pub parse: fn(&str) -> Option<f64>,
+    pub tooltip: &'static str,
+}
+
+impl ChipSpec {
+    /// The value after `notches` wheel notches (up is positive).
+    pub(crate) fn scrolled(&self, value: f64, notches: f64) -> f64 {
+        let next = if self.logarithmic {
+            value * 1.08f64.powf(notches)
+        } else {
+            value + notches * self.scroll_step
+        };
+        next.clamp(self.minimum, self.maximum)
+    }
+}
+
+/// Parse a typed number, ignoring the readout's own unit marks.
+pub(crate) fn parse_plain(text: &str) -> Option<f64> {
+    text.trim().trim_start_matches('×').trim_end_matches('%').trim()
+        .parse().ok()
+}
+
+/// Parse a typed percent into a fraction.
+pub(crate) fn parse_percent(text: &str) -> Option<f64> {
+    parse_plain(text).map(|percent| percent / 100.0)
+}
+
+/// What a chip did this frame.
+pub(crate) struct ChipOutput {
+    pub changed: bool,
+    /// the chip's text field, while it is being typed in
+    pub editing: Option<Id>,
+}
+
+/// Kind 3, the chip: `GAIN ×1.42`, the label style then the data style
+/// on a `surface_2` face, no frame at rest, a `line_strong` frame on
+/// hover. Drag sideways or scroll to change it; a click types it (the
+/// DragValue's own text field).
+pub(crate) fn chip(ui: &mut Ui, palette: &Palette, spec: &ChipSpec,
+                   value: &mut f64) -> ChipOutput {
+    let label = ui.painter().layout_job(label_job(spec.label, palette.ink_2));
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(CHIP_WIDTH, CONTROL), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, palette.surface_2);
+    let mut field = ui.new_child(UiBuilder::new().id_salt(spec.label)
+        .max_rect(rect).layout(Layout::right_to_left(Align::Center)));
+    {
+        let style = field.style_mut();
+        style.spacing.interact_size = vec2(CHIP_WIDTH, CONTROL);
+        style.spacing.button_padding = vec2(CHIP_PAD, 0.0);
+        style.drag_value_text_style = egui::TextStyle::Monospace;
+        let widgets = &mut style.visuals.widgets;
+        for state in [&mut widgets.inactive, &mut widgets.hovered,
+                      &mut widgets.active] {
+            state.bg_fill = Color32::TRANSPARENT;
+            state.weak_bg_fill = Color32::TRANSPARENT;
+            state.bg_stroke = Stroke::NONE;
+            state.expansion = 0.0;
+            state.fg_stroke = Stroke::new(1.0, palette.ink);
+        }
+    }
+    let mut shown = *value;
+    let display = spec.display;
+    let parse = spec.parse;
+    let response = field.add(egui::DragValue::new(&mut shown)
+        .range(spec.minimum..=spec.maximum)
+        .speed(spec.drag_speed)
+        .custom_formatter(move |v, _| display(v))
+        .custom_parser(parse))
+        .on_hover_text(spec.tooltip);
+    let mut changed = response.changed();
+    if response.hovered() {
+        let wheel = ui.input(|input| input.raw_scroll_delta.y);
+        if wheel != 0.0 {
+            // one wheel click is 40 points (egui's line_scroll_speed)
+            shown = spec.scrolled(shown, wheel as f64 / 40.0);
+            changed = true;
+            ui.input_mut(|input| {
+                input.raw_scroll_delta = egui::Vec2::ZERO;
+                input.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
+        }
+    }
+    if changed {
+        *value = shown;
+    }
+    let editing = response.has_focus().then_some(response.id);
+    if ui.is_rect_visible(rect) && editing.is_none() {
+        let hot = response.hovered() || response.dragged();
+        chip_dress(ui, palette, rect, label, hot);
+    }
+    ChipOutput { changed, editing }
+}
+
+/// The chip's label at its left and its hover frame.
+fn chip_dress(ui: &Ui, palette: &Palette, rect: Rect,
+              label: std::sync::Arc<egui::Galley>, hot: bool) {
+    let at = pos2(rect.left() + CHIP_PAD,
+                  rect.center().y - label.size().y / 2.0);
+    ui.painter().galley(at, label, palette.ink_2);
+    if hot {
+        ui.painter().rect_stroke(rect, 0.0,
+            Stroke::new(1.0, palette.line_strong), StrokeKind::Inside);
+    }
+}
+
+/// The track volume chip on the rail.
+pub(crate) const VOLUME: ChipSpec = ChipSpec {
+    label: "Vol",
+    minimum: 0.0,
+    maximum: 1.0,
+    logarithmic: false,
+    scroll_step: 0.05,
+    drag_speed: 0.005,
+    display: |v| format!("{:.0} %", v * 100.0),
+    parse: parse_percent,
+    tooltip: "Track volume — just this stream, not the whole system",
+};
+
+/// The local deck's own controls, the right end of the rail.
+pub(crate) struct LocalDeck {
+    pub volume: f32,
+    pub vacuum: bool,
+    pub shuffle: bool,
+    /// "off" | "all" | "one"
+    pub repeat: String,
+    pub list_open: bool,
+    /// (position shown, duration) while the duration is known
+    pub seek: Option<(f64, f64)>,
+}
+
+/// What the rail shows: a loaded track, or the external player the
+/// beam is scoping (they share the one rail).
+pub(crate) struct RailModel<'a> {
+    pub art: Option<egui::TextureId>,
+    pub can_control: bool,
+    /// shows the pause glyph
+    pub playing: bool,
+    pub play_hover: &'a str,
+    pub title: &'a str,
+    pub artist: Option<&'a str>,
+    pub hover: &'a str,
+    /// None for an external player
+    pub local: Option<LocalDeck>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RailEvent {
+    Previous,
+    PlayPause,
+    Next,
+    /// the seek hairline was pressed or dragged to this position
+    Seek(f64),
+    Volume(f32),
+    Vacuum,
+    Shuffle,
+    Repeat,
+    List,
+}
+
+/// The rail (design 3.1): art 28, previous / play / next, `title —
+/// artist` elided, time, volume chip, vacuum, shuffle, repeat, list;
+/// the seek bar a hairline on its top edge across the full width.
+/// `ui` is the rail's whole bar.
+pub(crate) fn rail(ui: &mut Ui, palette: &Palette, beam: Color32,
+                   model: &RailModel, text_ids: &mut std::collections::HashSet<Id>)
+                   -> Vec<RailEvent> {
+    let mut events = Vec::new();
+    let bar = ui.max_rect();
+    let row = row_rect(bar);
+    let local = model.local.as_ref();
+
+    // the right end first, so the title takes what is left
+    let right = ui.scope_builder(UiBuilder::new().id_salt("rail-right")
+        .max_rect(row).layout(Layout::right_to_left(Align::Center)), |ui| {
+        ui.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
+        let Some(deck) = local else { return };
+        if icon_button(ui, palette, icon::LIST, deck.list_open,
+                       "Playlist (L)").clicked() {
+            events.push(RailEvent::List);
+        }
+        let repeat = match deck.repeat.as_str() {
+            "all" => icon::REPEAT,
+            "one" => icon::REPEAT_ONCE,
+            _ => icon::ARROW_RIGHT,
+        };
+        if icon_button(ui, palette, repeat, deck.repeat != "off",
+                       "Repeat: off → all → one").clicked() {
+            events.push(RailEvent::Repeat);
+        }
+        if icon_button(ui, palette, icon::SHUFFLE, deck.shuffle,
+                       "Shuffle").clicked() {
+            events.push(RailEvent::Shuffle);
+        }
+        if lamp_toggle(ui, palette, beam, glyph_job(icon::PROHIBIT),
+            deck.vacuum,
+            "Vacuum — light only: the track plays full-tilt into the \
+             void,\nnothing reaches the speakers, the beam sees \
+             everything.\n(Sound can't cross a vacuum; a CRT is a \
+             vacuum tube.)").clicked()
+        {
+            events.push(RailEvent::Vacuum);
+        }
+        let mut volume = deck.volume as f64;
+        let output = chip(ui, palette, &VOLUME, &mut volume);
+        if output.changed {
+            events.push(RailEvent::Volume(volume as f32));
+        }
+        text_ids.extend(output.editing);
+        if let Some((shown, duration)) = deck.seek {
+            ui.add_space(GROUP_GAP - ITEM_GAP);
+            ui.label(egui::RichText::new(time_text(shown, duration))
+                .font(data_font()).color(palette.ink));
+        }
+    }).response.rect;
+
+    let left_rect = Rect::from_min_max(row.min,
+        pos2((right.left() - GROUP_GAP).max(row.left()), row.max.y));
+    let mut left = ui.new_child(UiBuilder::new().id_salt("rail-left")
+        .max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
+    left.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+    left.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
+    if let Some(art) = model.art {
+        let rect = left.add(egui::Image::new(
+            egui::load::SizedTexture::new(art, vec2(ART, ART)))).rect;
+        left.painter().rect_stroke(rect, 0.0,
+            Stroke::new(1.0, palette.line), StrokeKind::Inside);
+        left.add_space(GROUP_GAP - ITEM_GAP);
+    }
+    left.add_enabled_ui(model.can_control, |ui| {
+        let (back, forward) = if local.is_some() {
+            ("Previous track in folder", "Next track in folder")
+        } else {
+            ("Previous track", "Next track")
+        };
+        if icon_button(ui, palette, icon::SKIP_BACK, false, back).clicked() {
+            events.push(RailEvent::Previous);
+        }
+        let play = if model.playing { icon::PAUSE } else { icon::PLAY };
+        if icon_button(ui, palette, play, false, model.play_hover).clicked() {
+            events.push(RailEvent::PlayPause);
+        }
+        if icon_button(ui, palette, icon::SKIP_FORWARD, false, forward)
+            .clicked()
+        {
+            events.push(RailEvent::Next);
+        }
+    });
+    left.add_space(GROUP_GAP - ITEM_GAP);
+    left.add(egui::Label::new(title_job(palette, model.title, model.artist))
+        .truncate()).on_hover_text(model.hover);
+
+    // the seek hairline last, so its handle draws over the row
+    match local.and_then(|deck| deck.seek) {
+        Some((shown, duration)) => {
+            let band = Rect::from_min_size(bar.min, vec2(bar.width(), SEEK_BAND));
+            let mut seek = ui.new_child(UiBuilder::new().id_salt("rail-seek")
+                .max_rect(band).layout(Layout::left_to_right(Align::Min)));
+            let mut value = shown;
+            let response = crate::rail::Rail::new(0.0, duration)
+                .width(bar.width()).hairline().top_edge()
+                .show(&mut seek, palette, &mut value)
+                .on_hover_text("Track position — drag to seek");
+            if response.dragged() || response.changed() {
+                events.push(RailEvent::Seek(value));
+            }
+        }
+        None => {
+            ui.painter().hline(bar.x_range(), bar.top() + 0.5,
+                               Stroke::new(1.0, palette.line));
+        }
+    }
+    events
+}
+
+/// `1:23 / 4:56`, the position padded to the duration's digits so the
+/// row does not move as the digits change.
+fn time_text(shown: f64, duration: f64) -> String {
+    let total = crate::player::format_time(duration);
+    let digits = total.len();
+    format!("{:>digits$} / {total}", crate::player::format_time(shown))
+}
+
+/// `title — artist`: the title style (Plex Medium 16, ink), the artist
+/// in the body style (14, ink_2).
+fn title_job(palette: &Palette, title: &str, artist: Option<&str>) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(title, 0.0, TextFormat {
+        font_id: FontId::new(16.0, FontFamily::Name("plex-medium".into())),
+        color: palette.ink,
+        valign: Align::Center,
+        ..Default::default()
+    });
+    if let Some(artist) = artist.filter(|artist| !artist.is_empty()) {
+        job.append(&format!(" — {artist}"), 0.0, TextFormat {
+            font_id: FontId::proportional(14.0),
+            color: palette.ink_2,
+            valign: Align::Center,
+            ..Default::default()
+        });
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::shell::phosphor_fonts());
+        crate::theme::palette("blossom-dark").apply(&ctx, 255);
+        ctx
+    }
+
+    fn input(width: f32, height: f32) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO, vec2(width, height))),
+            ..Default::default()
+        }
+    }
+
+    /// Every widget the pass registered inside `area`.
+    fn widgets_in(ctx: &egui::Context, area: Rect) -> Vec<egui::WidgetRect> {
+        ctx.viewport(|viewport| viewport.this_pass.widgets
+            .get_layer(egui::LayerId::background())
+            .filter(|widget| area.contains_rect(widget.rect))
+            .cloned().collect())
+    }
+
+    fn local_model(title: &str) -> RailModel<'_> {
+        RailModel {
+            art: None,
+            can_control: true,
+            playing: true,
+            play_hover: "Play/pause",
+            title,
+            artist: Some("Oklou"),
+            hover: title,
+            local: Some(LocalDeck {
+                volume: 0.42, vacuum: false, shuffle: true,
+                repeat: "all".into(), list_open: false,
+                seek: Some((83.0, 296.0)),
+            }),
+        }
+    }
+
+    #[test]
+    fn the_rail_is_40_high_and_its_controls_share_one_top_edge() {
+        let ctx = context();
+        let long = "galore ".repeat(40);
+        for width in [480.0, 640.0, 980.0, 1600.0] {
+            let mut rail_rect = Rect::NOTHING;
+            let mut scope = Rect::NOTHING;
+            let _ = ctx.run(input(width, 640.0), |ctx| {
+                let palette = crate::theme::palette("blossom-dark");
+                let mut ids = Default::default();
+                rail_rect = rail_panel(&palette).show(ctx, |ui| {
+                    rail(ui, &palette, Color32::GREEN, &local_model(&long),
+                         &mut ids);
+                }).response.rect;
+                // the shell's scope panel is frameless too
+                scope = egui::CentralPanel::default().frame(egui::Frame::NONE)
+                    .show(ctx, |ui| ui.max_rect()).inner;
+                let controls: Vec<_> = widgets_in(ctx, rail_rect).into_iter()
+                    .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
+                    .collect();
+                // (labels are selectable, so they sense too: the seek is
+                // told apart by sitting in the band on the top edge)
+                let seek: Vec<_> = controls.iter()
+                    .filter(|w| w.rect.top() == rail_rect.top()
+                        && w.rect.height() <= SEEK_BAND).collect();
+                assert_eq!(seek.len(), 1, "one seek hairline at {width}");
+                assert_eq!(seek[0].rect.top(), rail_rect.top());
+                assert_eq!(seek[0].rect.width(), width, "seek spans the window");
+                let row: Vec<_> = controls.iter()
+                    .filter(|w| w.rect.height() >= CONTROL).collect();
+                // previous, play, next, vacuum, volume, shuffle, repeat,
+                // list (the title may be elided but is a label, not a
+                // control)
+                assert_eq!(row.len(), 8, "rail controls at {width}");
+                for widget in &row {
+                    assert_eq!(widget.rect.height(), CONTROL);
+                    assert_eq!(widget.rect.top(),
+                               rail_rect.top() + (RAIL_HEIGHT - CONTROL) / 2.0,
+                               "one top edge at {width}: {:?}", widget.rect);
+                    assert!(widget.rect.right() <= width - INSET + 0.01);
+                }
+                let squares = row.iter()
+                    .filter(|w| w.rect.width() == CONTROL).count();
+                assert_eq!(squares, 6, "six 28x28 icon buttons");
+                assert_eq!(row.iter()
+                    .filter(|w| w.rect.width() == CHIP_WIDTH).count(), 1,
+                    "the volume chip is 84 wide");
+            });
+            assert_eq!(rail_rect.height(), RAIL_HEIGHT);
+            assert_eq!(rail_rect.bottom(), 640.0);
+            assert_eq!(scope.bottom(), 640.0 - RAIL_HEIGHT,
+                       "the scope ends at the rail");
+        }
+    }
+
+    #[test]
+    fn an_external_player_gets_the_same_rail_without_the_deck() {
+        let ctx = context();
+        let _ = ctx.run(input(980.0, 640.0), |ctx| {
+            let palette = crate::theme::palette("basalt");
+            let model = RailModel {
+                art: None, can_control: false, playing: false,
+                play_hover: "Play/pause", title: "galore",
+                artist: Some("Oklou"), hover: "via Spotify", local: None,
+            };
+            let mut ids = Default::default();
+            let rect = rail_panel(&palette).show(ctx, |ui| {
+                assert!(rail(ui, &palette, Color32::GREEN, &model, &mut ids)
+                    .is_empty());
+            }).response.rect;
+            assert_eq!(rect.height(), RAIL_HEIGHT);
+            let squares = widgets_in(ctx, rect).iter()
+                .filter(|w| w.rect.size() == vec2(CONTROL, CONTROL)).count();
+            assert_eq!(squares, 3, "previous, play, next only");
+        });
+    }
+
+    #[test]
+    fn chips_step_by_the_wheel_inside_their_range() {
+        assert!((VOLUME.scrolled(0.5, 1.0) - 0.55).abs() < 1e-9);
+        assert_eq!(VOLUME.scrolled(0.98, 2.0), 1.0);
+        assert_eq!(VOLUME.scrolled(0.02, -1.0), 0.0);
+        assert!((parse_percent("71 %").unwrap() - 0.71).abs() < 1e-9);
+        assert_eq!(parse_plain("×1.5"), Some(1.5));
+        assert_eq!(time_text(9.0, 600.0), " 0:09 / 10:00");
+        assert_eq!(time_text(599.0, 600.0).len(),
+                   time_text(9.0, 600.0).len());
+    }
+}

@@ -32,68 +32,6 @@ pub fn format_time(seconds: f64) -> String {
     format!("{}:{:02}", whole / 60, whole % 60)
 }
 
-fn transport_text_width(ui: &egui::Ui, text: &str) -> f32 {
-    ui.painter().layout_no_wrap(text.into(), egui::TextStyle::Monospace.resolve(ui.style()),
-        ui.visuals().text_color()).size().x
-}
-
-fn transport_button_width(ui: &egui::Ui, label: &str, carved: bool) -> f32 {
-    // Match the existing bevel/carved control geometry, without changing its hit target.
-    let font = if carved { egui::FontId::monospace(13.0) }
-        else { egui::TextStyle::Button.resolve(ui.style()) };
-    ui.painter().layout_no_wrap(label.into(), font, ui.visuals().text_color()).size().x
-        + if carved { 18.0 } else { 13.0 }
-}
-
-fn transport_group<R>(ui: &mut egui::Ui, id: &str, width: f32,
-                      contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    ui.allocate_ui_with_layout(egui::vec2(width, ui.spacing().interact_size.y),
-        egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.push_id(id, contents).inner
-        })
-}
-
-fn transport_filename(ui: &mut egui::Ui, filename: &str) -> egui::Response {
-    let width = ui.available_width().max(transport_text_width(ui, "Track name"))
-        .min(ui.max_rect().width());
-    ui.add_sized([width, ui.spacing().interact_size.y],
-        egui::Label::new(filename).truncate()).on_hover_text(filename)
-}
-
-fn external_metadata(ui: &mut egui::Ui, title: &str, identity: &str,
-                     muted: egui::Color32) {
-    let width = ui.available_width().floor().max(1.0);
-    ui.allocate_ui_with_layout(egui::vec2(width, 0.0),
-        egui::Layout::top_down(egui::Align::Min), |ui| {
-            if !title.is_empty() {
-                ui.add(egui::Label::new(title).truncate()).on_hover_text(title);
-            }
-            ui.add(egui::Label::new(egui::RichText::new(format!("via {identity}"))
-                .small().color(muted)).truncate()).on_hover_text(format!(
-                    "The beam is scoping {identity}, so the transport drives it (MPRIS)"));
-        });
-}
-
-fn transport_seek(ui: &mut egui::Ui, palette: &crate::theme::Palette,
-                  shown: &mut f64, duration: f64) -> egui::Response {
-    ui.push_id("local-seek", |ui| {
-        ui.horizontal(|ui| {
-            let digits = format_time(duration).len().max(5);
-            let time = format!("{:>digits$} / {:>digits$}", format_time(*shown), format_time(duration));
-            let width = transport_text_width(ui, &time);
-            let rail_width =
-                (ui.available_width() - width - ui.spacing().item_spacing.x).max(1.0);
-            let response = crate::rail::Rail::new(0.0, duration)
-                .width(rail_width).hairline()
-                .show(ui, palette, shown)
-                .on_hover_text("Track position — drag to seek");
-            ui.add_sized([width, ui.spacing().interact_size.y],
-                egui::Label::new(egui::RichText::new(time).monospace()).truncate());
-            response
-        }).inner
-    }).inner
-}
-
 pub struct PlayerState {
     pub playlist: Vec<PathBuf>,
     pub playlist_index: usize,
@@ -105,6 +43,9 @@ pub struct PlayerState {
     /// slider position while the user owns it
     pub drag_position: Option<f64>,
     pub panel_open: bool,
+    /// the loaded track's tags, read when it started (the rail's
+    /// `title — artist`; the filename stands in until they arrive)
+    pub track_tags: Option<TrackTags>,
     // now-playing overlay animation (v3 constants)
     overlay_title: String,
     overlay_subtitle: Option<String>,
@@ -112,6 +53,14 @@ pub struct PlayerState {
     overlay_opacity: f32,
     overlay_hold_until: Instant,
     overlay_last_tick: Instant,
+}
+
+/// A track's title and artist as its tags give them, kept with the
+/// path they belong to so a stale pair never names the next track.
+pub struct TrackTags {
+    pub path: PathBuf,
+    pub title: Option<String>,
+    pub artist: Option<String>,
 }
 
 impl Default for PlayerState {
@@ -125,6 +74,7 @@ impl Default for PlayerState {
             seek_debounce: None,
             drag_position: None,
             panel_open: false,
+            track_tags: None,
             overlay_title: String::new(),
             overlay_subtitle: None,
             overlay_phase: OverlayPhase::Off,
@@ -357,186 +307,142 @@ impl Shell {
         }
     }
 
-    /// The loaded local track owns the transport, even while capture
-    /// scopes an external player (BUGLOG #17). On an empty deck, the
-    /// linked external player remains resumable after pause (#31).
-    pub(crate) fn ui_transport(&mut self, ui: &mut egui::Ui) {
-        // the loaded track owns the deck; the beam's player gets the
-        // controls only when nothing is loaded (BUGLOG #17)
-        if self.transport_external_player().is_some() {
-            self.ui_external_transport(ui);
-            return;
-        }
-        let Some(playing) = self.player.playing.clone() else {
-            return;
-        };
-        let gap = ui.spacing().item_spacing.x;
-        let cover = self.cover_texture.as_ref().is_some_and(|(source, _)| *source == playing);
-        let play_width = transport_button_width(ui, icon::PLAY, false)
-            .max(transport_button_width(ui, icon::PAUSE, false));
-        let command_width = transport_button_width(ui, icon::SKIP_BACK, false)
-            + play_width + transport_button_width(ui, icon::SKIP_FORWARD, false)
-            + 2.0 * gap + if cover { 22.0 + gap } else { 0.0 };
-        let volume_width = ui.spacing().slider_width
-            + transport_text_width(ui, "100 %")
-            + transport_button_width(ui, icon::PROHIBIT, true) + 2.0 * gap;
-        let repeat_width = [icon::REPEAT, icon::REPEAT_ONCE, icon::ARROW_RIGHT]
-            .iter().map(|label| transport_button_width(ui, label, false)).fold(0.0, f32::max);
-        let queue_width = transport_button_width(ui, icon::SHUFFLE, false)
-            + repeat_width + transport_button_width(ui, icon::LIST, false) + 2.0 * gap;
-        let filename = playing.file_name()
-            .map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            transport_group(ui, "local-playback", command_width, |ui| {
-                // cover-art thumbnail (hairline-framed), when the playing
-                // track carries embedded art
-                if let Some((source, texture)) = &self.cover_texture
-                    && *source == playing
-                {
-                    let rect = ui.image(egui::load::SizedTexture::new(
-                        texture.id(), egui::vec2(22.0, 22.0))).rect;
-                    ui.painter().rect_stroke(rect, 0.0,
-                        egui::Stroke::new(1.0, self.active_palette.line),
-                        egui::StrokeKind::Inside);
+    /// Whether the rail shows: a track is loaded, or the beam is
+    /// scoping an external player the rail can drive (design 3.1).
+    pub(crate) fn rail_shown(&self) -> bool {
+        self.player.playing.is_some()
+            || self.transport_external_player().is_some()
+    }
+
+    /// The rail (item 23): the loaded local track owns it, even while
+    /// capture scopes an external player (BUGLOG #17); on an empty deck
+    /// the linked external player gets the same rail, and stays
+    /// resumable after a pause (#31).
+    pub(crate) fn ui_rail(&mut self, ui: &mut egui::Ui) {
+        use crate::controls::{LocalDeck, RailEvent, RailModel};
+        let palette = self.active_palette;
+        let beam = crate::theme::beam_ink(self.current_theme().beam_color);
+        let mut text_ids = std::mem::take(&mut self.text_focus_ids);
+        if let Some(player) = self.transport_external_player() {
+            let title = player.title.clone()
+                .unwrap_or_else(|| player.identity.clone());
+            let hover = format!(
+                "{title}\nThe beam is scoping {}, so the rail drives it (MPRIS)",
+                player.identity);
+            let model = RailModel {
+                art: None,
+                can_control: player.can_control,
+                playing: player.status == "Playing",
+                play_hover: "Play/pause",
+                title: &title,
+                artist: player.artist.as_deref(),
+                hover: &hover,
+                local: None,
+            };
+            let events = crate::controls::rail(
+                ui, &palette, beam, &model, &mut text_ids);
+            if let Some(client) = &self.mpris_client {
+                use crate::mpris_client::ClientCommand;
+                let bus = player.bus_name.clone();
+                for event in events {
+                    let command = match event {
+                        RailEvent::Previous => ClientCommand::Previous(bus.clone()),
+                        RailEvent::PlayPause => ClientCommand::PlayPause(bus.clone()),
+                        RailEvent::Next => ClientCommand::Next(bus.clone()),
+                        _ => continue,
+                    };
+                    let _ = client.commands.send(command);
                 }
-                if self.bevel_button(ui, icon::SKIP_BACK,
-                                     "Previous track in folder").clicked()
-                {
-                    self.actions.push(UiAction::PlayerPrevious);
-                }
-                let play_label = if self.player.paused { icon::PLAY } else { icon::PAUSE };
-                let play_hover = if self.player.paused && self.capture_on {
+            }
+        } else if let Some(playing) = self.player.playing.clone() {
+            let filename = playing.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let tags = self.player.track_tags.as_ref()
+                .filter(|tags| tags.path == playing);
+            let title = tags.and_then(|tags| tags.title.clone())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| filename.clone());
+            let artist = tags.and_then(|tags| tags.artist.clone());
+            let seek = self.player.duration.filter(|d| *d > 0.0)
+                .map(|duration| {
+                    let live = self.engine.playback_position_seconds();
+                    (self.player.drag_position.unwrap_or(live).min(duration),
+                     duration)
+                });
+            let model = RailModel {
+                art: self.cover_texture.as_ref()
+                    .filter(|(source, _)| *source == playing)
+                    .map(|(_, texture)| texture.id()),
+                can_control: true,
+                playing: !self.player.paused,
+                play_hover: if self.player.paused && self.capture_on {
                     // scoping paused this track — say what resume costs
                     "Resume the track — takes the beam back from capture"
                 } else {
                     "Play/pause the loaded file"
-                };
-                if self.bevel_button(ui, play_label, play_hover).clicked() {
-                    self.actions.push(UiAction::PlayerTogglePause);
-                }
-                if self.bevel_button(ui, icon::SKIP_FORWARD,
-                                     "Next track in folder").clicked()
-                {
-                    self.actions.push(UiAction::PlayerNext);
-                }
-            });
-            transport_group(ui, "local-volume", volume_width, |ui| {
-                let mut volume = self.settings.playback_volume;
-                if crate::rail::Rail::new(0.0, 1.0)
-                    .show_f32(ui, &self.active_palette, &mut volume)
-                    .on_hover_text("Track volume — just this stream, not \
-                                    the whole system")
-                    .changed()
-                {
-                    self.settings.playback_volume = volume;
-                    self.engine.set_volume(cubic_volume(volume));
-                }
-                // the readout the volume never had (slider audit)
-                ui.label(egui::RichText::new(
-                    format!("{:>3.0} %", volume * 100.0)).monospace());
-                // Vacuum is a signature control → carved/dimensional.
-                // Icon-font glyph (U+2300 was a tofu candidate).
-                if self.carved_toggle(ui, icon::PROHIBIT,
-                    self.settings.vacuum_enabled,
-                    "Vacuum — light only: the track plays full-tilt into \
-                     the void,\nnothing reaches the speakers, the beam \
-                     sees everything.\n(Sound can't cross a vacuum; a CRT \
-                     is a vacuum tube.)")
-                {
-                    self.settings.vacuum_enabled = !self.settings.vacuum_enabled;
-                    self.actions.push(UiAction::PlayerVacuumToggled);
-                    self.actions.push(UiAction::SaveSettings);
-                }
-            });
-            transport_group(ui, "local-queue", queue_width, |ui| {
-                if self.bevel_toggle(ui, icon::SHUFFLE, self.settings.shuffle,
-                                     "Shuffle")
-                {
-                    self.settings.shuffle = !self.settings.shuffle;
-                    self.actions.push(UiAction::SaveSettings);
-                    self.actions.push(UiAction::GaplessRequeue);
-                }
-                let repeat_label = match self.settings.repeat_mode.as_str() {
-                    "all" => icon::REPEAT,
-                    "one" => icon::REPEAT_ONCE,
-                    _ => icon::ARROW_RIGHT,
-                };
-                if self.bevel_toggle(ui, repeat_label,
-                                     self.settings.repeat_mode != "off",
-                                     "Repeat: off → all → one")
-                {
-                    self.settings.repeat_mode =
-                        match self.settings.repeat_mode.as_str() {
-                            "off" => "all".into(),
-                            "all" => "one".into(),
-                            _ => "off".into(),
-                        };
-                    self.actions.push(UiAction::SaveSettings);
-                    self.actions.push(UiAction::GaplessRequeue);
-                }
-                if self.bevel_toggle(ui, icon::LIST, self.player.panel_open,
-                                     "Playlist (L)")
-                {
-                    self.player.panel_open = !self.player.panel_open;
-                    self.settings.playlist_panel_open = self.player.panel_open;
-                }
-            });
-            transport_filename(ui, &filename);
-        });
-        if let Some(duration) = self.player.duration.filter(|d| *d > 0.0) {
-            let live_position = self.engine.playback_position_seconds();
-            let mut shown = self.player.drag_position.unwrap_or(live_position).min(duration);
-            let response = transport_seek(
-                ui, &self.active_palette, &mut shown, duration);
-            if response.dragged() || response.changed() {
+                },
+                title: &title,
+                artist: artist.as_deref(),
+                hover: &filename,
+                local: Some(LocalDeck {
+                    volume: self.settings.playback_volume,
+                    vacuum: self.settings.vacuum_enabled,
+                    shuffle: self.settings.shuffle,
+                    repeat: self.settings.repeat_mode.clone(),
+                    list_open: self.player.panel_open,
+                    seek,
+                }),
+            };
+            let events = crate::controls::rail(
+                ui, &palette, beam, &model, &mut text_ids);
+            for event in events {
+                self.apply_rail_event(event);
+            }
+        }
+        self.text_focus_ids = text_ids;
+    }
+
+    fn apply_rail_event(&mut self, event: crate::controls::RailEvent) {
+        use crate::controls::RailEvent;
+        match event {
+            RailEvent::Previous => self.actions.push(UiAction::PlayerPrevious),
+            RailEvent::PlayPause =>
+                self.actions.push(UiAction::PlayerTogglePause),
+            RailEvent::Next => self.actions.push(UiAction::PlayerNext),
+            RailEvent::Seek(shown) => {
                 self.player.drag_position = Some(shown);
                 self.player.seek_debounce = Some((shown, Instant::now()));
             }
+            RailEvent::Volume(volume) => {
+                self.settings.playback_volume = volume;
+                self.engine.set_volume(cubic_volume(volume));
+            }
+            RailEvent::Vacuum => {
+                self.settings.vacuum_enabled = !self.settings.vacuum_enabled;
+                self.actions.push(UiAction::PlayerVacuumToggled);
+                self.actions.push(UiAction::SaveSettings);
+            }
+            RailEvent::Shuffle => {
+                self.settings.shuffle = !self.settings.shuffle;
+                self.actions.push(UiAction::SaveSettings);
+                self.actions.push(UiAction::GaplessRequeue);
+            }
+            RailEvent::Repeat => {
+                self.settings.repeat_mode =
+                    match self.settings.repeat_mode.as_str() {
+                        "off" => "all".into(),
+                        "all" => "one".into(),
+                        _ => "off".into(),
+                    };
+                self.actions.push(UiAction::SaveSettings);
+                self.actions.push(UiAction::GaplessRequeue);
+            }
+            RailEvent::List => {
+                self.player.panel_open = !self.player.panel_open;
+                self.settings.playlist_panel_open = self.player.panel_open;
+            }
         }
-    }
-
-    /// The external transport: drives the MPRIS player the beam is
-    /// scoping (Spotify, a browser…). Drawn only while capture is the
-    /// source and a matching player exists.
-    fn ui_external_transport(&mut self, ui: &mut egui::Ui) {
-        let Some(player) = self.transport_external_player() else { return };
-        let Some(client) = &self.mpris_client else { return };
-        let commands = client.commands.clone();
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(player.can_control, |ui| {
-                if self.bevel_button(ui, icon::SKIP_BACK,
-                                     "Previous track").clicked()
-                {
-                    let _ = commands.send(
-                        crate::mpris_client::ClientCommand::Previous(
-                            player.bus_name.clone()));
-                }
-                let glyph = if player.status == "Playing" {
-                    icon::PAUSE
-                } else {
-                    icon::PLAY
-                };
-                if self.bevel_button(ui, glyph, "Play/pause").clicked() {
-                    let _ = commands.send(
-                        crate::mpris_client::ClientCommand::PlayPause(
-                            player.bus_name.clone()));
-                }
-                if self.bevel_button(ui, icon::SKIP_FORWARD,
-                                     "Next track").clicked()
-                {
-                    let _ = commands.send(
-                        crate::mpris_client::ClientCommand::Next(
-                            player.bus_name.clone()));
-                }
-            });
-            let what = match (&player.title, &player.artist) {
-                (Some(title), Some(artist)) =>
-                    format!("{artist} — {title}"),
-                (Some(title), None) => title.clone(),
-                _ => String::new(),
-            };
-            external_metadata(ui, &what, &player.identity, self.active_palette.ink_2);
-        });
     }
 
     /// One slide, both shapes (docked + mini's slide-over) — matches
@@ -680,102 +586,6 @@ fn pseudo_random(bound: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn external_metadata_leaves_transport_inside_narrow_panels() {
-        for width in [320.0, 480.0, 640.0, 980.0] {
-            let ctx = egui::Context::default();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-                    egui::vec2(width, 240.0))),
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let bounds = ui.max_rect();
-                    ui.horizontal(|ui| {
-                        for _ in 0..3 { let _ = ui.button("Play"); }
-                        external_metadata(ui, &"long artist and title ".repeat(30),
-                            &"long player identity ".repeat(20), egui::Color32::GRAY);
-                    });
-                    assert!(ui.min_rect().right() <= bounds.right() + 0.1,
-                        "external metadata expanded past the panel at {width}px: {:?} vs {:?}", ui.min_rect(), bounds);
-                });
-            });
-        }
-    }
-
-    fn transport_layout(width: f32, shown: f64) -> (egui::Rect, egui::Id) {
-        let ctx = egui::Context::default();
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        ctx.set_fonts(fonts);
-        crate::theme::palette("blossom-dark").apply(&ctx, 255);
-        let mut result = None;
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-                egui::vec2(width, 600.0))),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| {
-            egui::TopBottomPanel::top("transport-layout-test").show(ctx, |ui| {
-                let bounds = ui.max_rect();
-                ui.horizontal_wrapped(|ui| {
-                    // Oversized command groups exercise wrapping, not only the roomy path.
-                    let mut groups = Vec::new();
-                    for (id, width) in [("play", 180.0), ("volume", 220.0), ("queue", 180.0)] {
-                        let group = transport_group(ui, id, width, |ui| {
-                            let gap = ui.spacing().item_spacing.x;
-                            let part = (width - 2.0 * gap) / 3.0;
-                            (0..3).map(|_| ui.allocate_exact_size(
-                                egui::vec2(part, 24.0), egui::Sense::click()).0)
-                                .collect::<Vec<_>>()
-                        });
-                        for control in &group.inner {
-                            assert!((control.top() - group.inner[0].top()).abs() < 0.1,
-                                "command group split across rows");
-                            assert!(control.right() <= bounds.right() + 0.1);
-                        }
-                        groups.push(group.response.rect);
-                    }
-                    if bounds.width() < 600.0 {
-                        assert!(groups[2].top() > groups[0].top(), "groups did not wrap");
-                    }
-                    let title = transport_filename(ui, &"long track title ".repeat(30));
-                    assert!(title.rect.right() <= bounds.right() + 0.1,
-                        "filename escaped the transport width");
-                });
-                let mut shown = shown;
-                let seek = transport_seek(
-                    ui, &crate::theme::palette("basalt"), &mut shown, 7200.0);
-                assert!(seek.rect.width() > bounds.width() * 0.65,
-                    "seek axis did not receive the available row width");
-                assert!(ui.min_rect().right() <= bounds.right() + 0.1,
-                    "transport overflowed its panel");
-                result = Some((seek.rect, seek.id));
-            });
-        });
-        result.unwrap()
-    }
-
-    #[test]
-    fn transport_groups_and_long_titles_fit_desktop_widths() {
-        let mut id = None;
-        for width in [480.0, 640.0, 980.0] {
-            let (_, current) = transport_layout(width, 9.0);
-            if let Some(id) = id { assert_eq!(id, current, "seek identity changed on resize"); }
-            id = Some(current);
-        }
-    }
-
-    #[test]
-    fn transport_time_does_not_move_seek_axis_at_digit_boundaries() {
-        let (first, _) = transport_layout(640.0, 9.0);
-        for position in [59.0, 600.0, 5999.0, 7200.0] {
-            let (rect, _) = transport_layout(640.0, position);
-            assert_eq!(rect, first, "time digit transition moved the seek axis");
-        }
-    }
 
     #[test]
     fn time_format_truncates_no_hours() {

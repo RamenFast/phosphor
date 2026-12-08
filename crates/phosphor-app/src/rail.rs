@@ -29,12 +29,13 @@ pub(crate) struct Rail {
     /// None = the ui's `slider_width`
     width: Option<f32>,
     hairline: bool,
+    top_edge: bool,
 }
 
 impl Rail {
     pub(crate) fn new(min: f64, max: f64) -> Self {
         Self { min, max, logarithmic: false, step: 0.0, width: None,
-               hairline: false }
+               hairline: false, top_edge: false }
     }
     /// A log track, so a wide range keeps fine control near its low end.
     pub(crate) fn logarithmic(mut self, on: bool) -> Self {
@@ -52,6 +53,13 @@ impl Rail {
     /// The seek form: a line until a hand comes near.
     pub(crate) fn hairline(mut self) -> Self {
         self.hairline = true;
+        self
+    }
+    /// Hang from the top of the space it is given (the seek on the
+    /// rail's top edge): the hit band is the ui's own height, the line
+    /// grows downward from the top and the handle hangs from it.
+    pub(crate) fn top_edge(mut self) -> Self {
+        self.top_edge = true;
         self
     }
 
@@ -99,7 +107,11 @@ impl Rail {
                        value: &mut f64) -> Response {
         let width = self.width.unwrap_or(ui.spacing().slider_width)
             .max(HANDLE.x * 2.0);
-        let height = ui.spacing().interact_size.y.max(HANDLE.y);
+        let height = if self.top_edge {
+            ui.available_height().max(1.0)
+        } else {
+            ui.spacing().interact_size.y.max(HANDLE.y)
+        };
         let (rect, mut response) = ui.allocate_exact_size(
             vec2(width, height), Sense::click_and_drag());
         // the handle's centre travels the rail less half a handle at
@@ -154,7 +166,11 @@ impl Rail {
             let painter = ui.painter();
             let scale = painter.pixels_per_point();
             let rail_height = if self.hairline { 2.0 + 4.0 * grow } else { 4.0 };
-            let middle = rect.center().y;
+            let middle = if self.top_edge {
+                rect.top() + rail_height / 2.0
+            } else {
+                rect.center().y
+            };
             let x = (travel.min + travel.span() * self.position(*value))
                 .round_to_pixels(scale);
             let rail = Rect::from_min_max(
@@ -167,8 +183,11 @@ impl Rail {
                 palette.ink_2);
             if grow > 0.0 {
                 let size = if self.hairline { HAIRLINE_HANDLE } else { HANDLE };
-                let handle = Rect::from_center_size(pos2(x, middle), size)
-                    .round_to_pixels(scale);
+                let handle = if self.top_edge {
+                    Rect::from_min_size(pos2(x - size.x / 2.0, rect.top()), size)
+                } else {
+                    Rect::from_center_size(pos2(x, middle), size)
+                }.round_to_pixels(scale);
                 painter.rect_filled(
                     handle, 0.0, palette.ink.gamma_multiply(grow));
                 if response.has_focus() {
