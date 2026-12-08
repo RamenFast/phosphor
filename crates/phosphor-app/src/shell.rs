@@ -4450,6 +4450,19 @@ impl ApplicationHandler<()> for Shell {
         }
     }
 
+    /// The last callback, and the last moment the Wayland connection is
+    /// alive: `run_app` drops the event loop (and disconnects the display)
+    /// before the Shell goes. Whatever holds proxies on winit's connection
+    /// has to go HERE. egui-winit's clipboard is the one that bit: its
+    /// worker thread destroys its selection proxies when the Clipboard
+    /// drops, and after the disconnect that is a use-after-free inside
+    /// `wl_proxy_destroy` (SIGSEGV on every quit, 4.7.4 and before).
+    /// The float goes first: its surface was made on this device.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.float = None;
+        self.graphics = None;
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // geometry convergence: re-apply the mode-switch goal until
         // the WM actually delivers it (positions within 8 px — frame
@@ -4758,7 +4771,8 @@ pub fn run(arguments: &[String]) -> i32 {
             4
         }
     };
-    // the float's surface and its thread go before the device does
+    // `exiting` already dropped the float and the graphics while the
+    // display was alive; this covers a run_app that failed before it
     shell.float = None;
     code
 }
