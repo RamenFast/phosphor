@@ -155,6 +155,13 @@ impl AudioEngine {
         targets::list_capture_targets(&self.mirror.lock().unwrap())
     }
 
+    /// Whether a combo id names something capturable right now, and
+    /// whether that something is an app stream (what a mix is made of).
+    pub fn resolves(&self, combo_id: &str) -> Option<bool> {
+        targets::resolve_combo_id(&self.mirror.lock().unwrap(), combo_id)
+            .map(|spec| matches!(spec, ConnectSpec::AppStream { .. }))
+    }
+
     pub fn default_monitor_target_id(&self) -> Option<String> {
         targets::default_monitor_target_id(&self.mirror.lock().unwrap())
     }

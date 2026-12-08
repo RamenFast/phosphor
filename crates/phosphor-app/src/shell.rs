@@ -45,6 +45,45 @@ fn filter_global_space(events: &mut Vec<egui::Event>, editing: bool) {
 /// loop ticks itself (three frames at 60 Hz).
 const COVERED_WAKE: Duration = Duration::from_millis(50);
 
+/// What a `ctl target` id asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum TargetAsk {
+    One,
+    /// "mix:app:a+app:b": several app streams, summed
+    Mix(Vec<String>),
+}
+
+/// Check a `ctl target` id before anything is started. `resolves` answers
+/// for one combo id: None = nothing by that id now, Some(is_app_stream).
+fn target_ask(id: &str, resolves: impl Fn(&str) -> Option<bool>)
+    -> Result<TargetAsk, String>
+{
+    let Some(list) = id.strip_prefix("mix:") else {
+        return match resolves(id) {
+            Some(_) => Ok(TargetAsk::One),
+            None if id.is_empty() => Err("no target id given".into()),
+            None => Err(format!("no capture target with id '{id}' right now")),
+        };
+    };
+    let members: Vec<String> = list.split('+')
+        .filter(|member| !member.is_empty())
+        .map(str::to_string)
+        .collect();
+    if members.is_empty() {
+        return Err("a mix needs at least one app id".into());
+    }
+    for member in &members {
+        match resolves(member) {
+            Some(true) => {}
+            Some(false) => return Err(format!(
+                "'{member}' is a device; a mix is made of app streams")),
+            None => return Err(format!(
+                "no app stream with id '{member}' right now")),
+        }
+    }
+    Ok(TargetAsk::Mix(members))
+}
+
 /// The float's cadence: the refresh of the output it is on (else the main
 /// window's monitor, else 60), held under the user's cap. Never uncapped and
 /// never above its own output: every float frame is taken from a game.
@@ -1698,20 +1737,29 @@ impl Shell {
                            "result": {"on": on}})
                 }
                 ControlVerb::Target(id) => {
-                    // "mix:app:a+app:b" folds several app streams
-                    if let Some(list) = id.strip_prefix("mix:") {
-                        let members: Vec<String> = list
-                            .split('+')
-                            .map(str::to_string)
-                            .filter(|m| !m.is_empty())
-                            .collect();
-                        self.actions.push(UiAction::StartMix(members));
-                    } else {
-                        self.actions.push(
-                            UiAction::TargetPicked(id.clone()));
+                    // checked against the graph as it is now: an id that
+                    // names nothing used to answer ok and start nothing
+                    match target_ask(&id, |one| self.engine.resolves(one)) {
+                        Ok(TargetAsk::Mix(members)) => {
+                            self.actions.push(UiAction::StartMix(members));
+                            json!({"status": "ok", "verb": "target",
+                                   "result": {"id": id}})
+                        }
+                        Ok(TargetAsk::One) => {
+                            self.actions.push(
+                                UiAction::TargetPicked(id.clone()));
+                            json!({"status": "ok", "verb": "target",
+                                   "result": {"id": id}})
+                        }
+                        Err(why) => {
+                            let ids: Vec<String> = self.engine.targets()
+                                .iter().map(|target| target.combo_id())
+                                .collect();
+                            json!({"status": "error", "verb": "target",
+                                   "error": why,
+                                   "fix": format!("one of: {}", ids.join(", "))})
+                        }
                     }
-                    json!({"status": "ok", "verb": "target",
-                           "result": {"id": id}})
                 }
                 ControlVerb::Raise => {
                     if let Some(graphics) = &self.graphics {
@@ -4952,6 +5000,29 @@ pub fn run(arguments: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{float_cadence, mini_resize_zone, select_surface_format, workarea_cache_fresh};
+    use super::{TargetAsk, target_ask};
+
+    #[test]
+    fn ctl_target_refuses_what_is_not_there() {
+        let graph = |id: &str| match id {
+            "device:sink.monitor" => Some(false),
+            "app:mpv" | "app:game" => Some(true),
+            _ => None,
+        };
+        assert_eq!(target_ask("device:sink.monitor", graph), Ok(TargetAsk::One));
+        assert_eq!(target_ask("app:mpv", graph), Ok(TargetAsk::One));
+        assert_eq!(target_ask("mix:app:mpv+app:game", graph),
+                   Ok(TargetAsk::Mix(vec!["app:mpv".into(), "app:game".into()])));
+        // the two that answered ok and started nothing
+        assert!(target_ask("", graph).is_err());
+        assert!(target_ask("87", graph).unwrap_err().contains("'87'"));
+        // a mix is whole or it is refused
+        assert!(target_ask("mix:", graph).is_err());
+        assert!(target_ask("mix:app:mpv+app:gone", graph)
+            .unwrap_err().contains("app:gone"));
+        assert!(target_ask("mix:app:mpv+device:sink.monitor", graph)
+            .unwrap_err().contains("device"));
+    }
 
     #[test]
     fn float_cadence_follows_its_own_output_under_the_cap() {
