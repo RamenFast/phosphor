@@ -3972,9 +3972,13 @@ impl Shell {
                         let galley = painter.layout_no_wrap(
                             message.clone(), egui::FontId::monospace(12.0),
                             self.active_palette.ink);
+                        // one row above the quiet line (`no signal ·
+                        // …`, on_picture::quiet_line, which ends 18 px
+                        // over the scope's bottom edge): at 30 the
+                        // toast was drawn over it (seen on the stage)
                         let center = egui::pos2(
                             scope_rect_out.center().x,
-                            scope_rect_out.max.y - 30.0);
+                            scope_rect_out.max.y - 56.0);
                         let box_rect = egui::Rect::from_center_size(
                             center,
                             galley.size() + egui::vec2(18.0, 10.0));

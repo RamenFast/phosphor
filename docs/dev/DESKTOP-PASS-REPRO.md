@@ -508,3 +508,7 @@ Found, not fixed yet:
 
 Not seen:
 - A toast on screen (the one tried was the snapshot's, lost to the bug above); chips dragged or scrolled; a stroke drawn in compose (it plays sound); the vacuum toggle (it acts on the real audio graph); an external player's rail; the mini and the float against 4.8.0 by eye.
+
+After the second look (02:02-02:05), both seen on the stage:
+- 675a0db: the export thread wakes the loop. At rest `ctl snapshot` answered with its path in 0.15 s, three times of three (before: the 10 s timeout above).
+- The toast was drawn over the scope's `no signal · …` line (toast centre 30 px over the scope's bottom edge, the line's rows 32 to 18 over it). It now sits at 56: a clear row above the line at rest, and above the rail with a paused track.
