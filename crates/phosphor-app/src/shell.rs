@@ -494,7 +494,8 @@ pub struct Shell {
     pub(crate) caps: crate::caps::Caps,
     /// the scope on a layer-shell OVERLAY surface, over a fullscreen game
     pub(crate) float: Option<crate::overlay::Overlay>,
-    /// wakes this loop from the float's dispatch thread
+    /// wakes this loop from the float's dispatch thread, and from an
+    /// export thread when its file lands
     float_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     /// When the float last ticked: the floor under every early deadline.
     float_last_tick: Option<Instant>,
@@ -1281,6 +1282,7 @@ impl Shell {
                     } else {
                         "rendering clip…"
                     });
+                    let wake = self.float_wake.clone();
                     std::thread::spawn(move || {
                         let result = if snapshot {
                             crate::exports::save_snapshot(
@@ -1290,6 +1292,14 @@ impl Shell {
                                 history, settings, rate, cycle_t0)
                         };
                         let _ = sender.send(result);
+                        // The loop sleeps when nothing is playing.
+                        // Without a wake the file landed and nobody
+                        // collected it: no `saved …` toast, and `ctl
+                        // snapshot` timed out with the PNG on disk
+                        // (seen on the stage, REPRO second look).
+                        if let Some(wake) = wake {
+                            let _ = wake.send_event(());
+                        }
                     });
                 }
                 UiAction::OpenFile => {
@@ -1996,9 +2006,14 @@ impl Shell {
         self.export_results = Some(receiver);
         self.exporting = true;
         self.toast_now("exporting postcard…");
+        let wake = self.float_wake.clone();
         std::thread::spawn(move || {
             let _ = sender.send(crate::exports::export_postcard(
                 &source, &title, &credit));
+            // same wake as the snapshot's thread, for the same reason
+            if let Some(wake) = wake {
+                let _ = wake.send_event(());
+            }
         });
     }
 
