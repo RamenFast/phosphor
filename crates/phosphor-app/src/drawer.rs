@@ -792,6 +792,20 @@ pub(crate) fn manual_prose() -> [(&'static str, String); 6] {
 pub(crate) const MANUAL_URL: &str =
     "https://github.com/RamenFast/phosphor/blob/master/docs/MANUAL.md";
 
+/// A manual paragraph: the body style, and each `ticked` span (a
+/// command, a file) in the data style without its ticks (F6 of the
+/// 4.9 look: the ticks showed as they were written).
+pub(crate) fn prose_job(text: &str, palette: &Palette) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for (n, span) in text.split('`').enumerate() {
+        let font_id = if n % 2 == 1 { crate::controls::data_font() } else { body_font() };
+        job.append(span, 0.0, egui::TextFormat {
+            font_id, color: palette.ink, valign: Align::Center, ..Default::default()
+        });
+    }
+    job
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct ManualOut {
     pub closed: bool,
@@ -816,7 +830,7 @@ pub(crate) fn manual_drawer(ctx: &egui::Context, palette: &Palette, sheet: Sheet
             ui.spacing_mut().item_spacing = vec2(0.0, ITEM_GAP);
             ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
             let text = |ui: &mut Ui, text: &str| {
-                ui.label(egui::RichText::new(text).font(body_font()).color(palette.ink));
+                ui.label(prose_job(text, palette));
             };
             for (head, prose) in manual_prose() {
                 section_head(ui, palette, head);
@@ -2627,6 +2641,47 @@ pub(crate) mod tests {
             }
         }
         assert!(words[0].contains("MODE chip in the strip"), "{}", words[0]);
+    }
+
+    /// F6 of the 4.9 look: the manual showed its markdown ticks
+    /// (`phosphor probe`) as they were written; the ticked spans paint
+    /// in the data face (mono) without the ticks, the rest in the body.
+    #[test]
+    fn the_manual_paints_ticked_spans_in_mono_without_ticks() {
+        let palette = crate::theme::palette("blossom-dark");
+        for width in [1100.0, 316.0] {
+            let ctx = context();
+            let mut output = None;
+            for _ in 0..3 {
+                output = Some(ctx.run(input(width, 2400.0), |ctx| {
+                    let rect = drawer_rect(ctx.content_rect(), Side::Right, DRAWER_WIDTH,
+                                           true, 1.0);
+                    manual_drawer(ctx, &palette,
+                                  Sheet { rect, side: Side::Right, fill: palette.surface });
+                }));
+            }
+            let output = output.unwrap();
+            assert!(!painted_text(&output).iter().any(|t| t.text.contains('`')),
+                    "no tick is painted at {width}");
+            let mut spans = Vec::new();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let job = &text.galley.job;
+                    for section in &job.sections {
+                        spans.push((job.text[section.byte_range.clone()].to_owned(),
+                                    section.format.font_id.family.clone()));
+                    }
+                }
+            }
+            for command in ["phosphor probe", "ctl", "tap", "phosphor schema"] {
+                assert!(spans.iter().any(|(s, family)| s == command
+                                         && *family == egui::FontFamily::Monospace),
+                        "`{command}` is its own mono span at {width}: {spans:?}");
+            }
+            assert!(spans.iter().any(|(s, family)| s.starts_with("Phosphor is drivable")
+                                     && *family == egui::FontFamily::Proportional),
+                    "the prose around them in the body face");
+        }
     }
 
     /// Item 33: the right drawer holds one thing; asking for the other
