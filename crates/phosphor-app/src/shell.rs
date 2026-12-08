@@ -325,6 +325,13 @@ fn phosphor_fonts() -> egui::FontDefinitions {
         vec!["plex-sans-medium".into(), "plex-sans".into()]);
     egui_phosphor::add_to_fonts(
         &mut fonts, egui_phosphor::Variant::Regular);
+    // the icon face behind mono too: a mono label with a glyph in it
+    // ("⏻ LIVE") otherwise falls through to egui's fallback faces
+    if let Some(family) = fonts.families
+        .get_mut(&egui::FontFamily::Monospace)
+    {
+        family.push("phosphor".into());
+    }
     fonts
 }
 
@@ -3634,7 +3641,7 @@ impl Shell {
                         "Listening to the selected source"
                     } else { &self.status_line };
                     ui.add(egui::Label::new(egui::RichText::new(status)
-                        .small().color(self.active_palette.muted)).truncate())
+                        .small().color(self.active_palette.ink_2)).truncate())
                         .on_hover_text(&self.status_line);
                     });
                 });
@@ -3824,7 +3831,7 @@ impl Shell {
                         anchor, egui::Align2::CENTER_BOTTOM,
                         format!("no signal · {label}"),
                         egui::FontId::monospace(12.0),
-                        self.active_palette.muted);
+                        crate::on_picture::quiet_ink());
                     // the resting beam: a real CRT never shows
                     // nothing — with no deflection the electron beam
                     // sits at dead center as a small dot. Painted

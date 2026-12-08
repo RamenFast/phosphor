@@ -128,7 +128,7 @@ impl Shell {
             });
             control_group(ui, "display-mode", 194.0, |ui| {
                 ui.label(egui::RichText::new("MODE").monospace().small()
-                    .color(self.active_palette.muted));
+                    .color(self.active_palette.ink_2));
                 let mode_label = DISPLAY_MODES
                     .iter()
                     .find(|(id, _)| *id == self.settings.display_mode)
@@ -189,7 +189,7 @@ impl Shell {
                     BeamSource::Silent => icon::SPEAKER_X,
                 };
                 ui.label(egui::RichText::new("SOURCE").monospace().small()
-                    .color(self.active_palette.muted));
+                    .color(self.active_palette.ink_2));
 
                 let selected_label = self.beam_source.combo_label(|id| {
                     self.target_cache.iter()
@@ -218,7 +218,7 @@ impl Shell {
                                 }
                                 ui.label(egui::RichText::new(kind)
                                     .monospace().size(10.0)
-                                    .color(self.active_palette.muted));
+                                    .color(self.active_palette.ink_2));
                                 last_kind = kind;
                             }
                             // the check marks what actually FEEDS the
@@ -271,7 +271,7 @@ impl Shell {
             let auto_gain = self.settings.auto_gain;
             let mut gain = if auto_gain { self.effective_gain } else { self.settings.gain };
             let mut text_ids = std::mem::take(&mut self.text_focus_ids);
-            if data_slider(ui, SliderSpec {
+            if data_slider(ui, &self.active_palette, SliderSpec {
                 name: if auto_gain { "Gain\nAUTO" } else { "Gain" },
                 minimum: crate::protocol::GAIN_MIN as f32,
                 maximum: crate::protocol::GAIN_MAX as f32,
@@ -286,7 +286,7 @@ impl Shell {
                 self.actions.push(UiAction::SignalTuning);
             }
             let mut glow = self.settings.persistence;
-            if data_slider(ui, SliderSpec {
+            if data_slider(ui, &self.active_palette, SliderSpec {
                 name: "Glow", minimum: 0.0, maximum: 0.98, logarithmic: false,
                 tooltip: "Phosphor persistence — how long trails linger",
                 enabled: true,
@@ -297,7 +297,7 @@ impl Shell {
                 self.actions.push(UiAction::RenderTuning);
             }
             let mut beam = self.settings.beam_energy;
-            if data_slider(ui, SliderSpec {
+            if data_slider(ui, &self.active_palette, SliderSpec {
                 name: "Beam", minimum: 1.0, maximum: 30.0, logarithmic: false,
                 tooltip: "Beam brightness budget — higher keeps fast \
                           strokes visible",
@@ -365,7 +365,7 @@ impl Shell {
     }
 
     fn ui_settings_renderer(&mut self, ui: &mut egui::Ui) {
-        section(ui, "RENDERER", self.active_palette.muted);
+        section(ui, "RENDERER", self.active_palette.ink_2);
         let renderer_label = if self.settings.renderer == "cairo" {
             "CPU · cairo"
         } else {
@@ -442,7 +442,7 @@ impl Shell {
     }
 
     fn ui_settings_scope(&mut self, ui: &mut egui::Ui) {
-        section(ui, "SCOPE", self.active_palette.muted);
+        section(ui, "SCOPE", self.active_palette.ink_2);
         let rate_label = SCOPE_RATE_CHOICES
             .iter()
             .find(|(v, _)| *v == self.settings.scope_sample_rate)
@@ -468,8 +468,10 @@ impl Shell {
                 "Scope feed sample rate — higher rates trace the true \
                  curves\nbetween samples, recovering fine scope-art detail");
         let mut focus = self.settings.beam_focus;
-        if ui.add(egui::Slider::new(&mut focus, 0.3..=3.0)
-                  .step_by(0.1).text("Focus"))
+        if crate::rail::rail_row_f32(
+                ui, &self.active_palette, "Focus", &mut focus,
+                crate::rail::Rail::new(0.3, 3.0).step(0.1),
+                |v| format!("{v:.1}"), |s| s.trim().parse().ok())
             .on_hover_text("Beam focus — narrower keeps dense scenes \
                             from washing out")
             .changed()
@@ -512,14 +514,12 @@ impl Shell {
         let mut tint = *self.settings.glass_tints.get(&style)
             .unwrap_or(&self.settings.glass_tint);
         ui.add_enabled_ui(self.settings.scope_glass, |ui| {
-            if ui.add(egui::Slider::new(&mut tint, 0.0..=0.95)
-                      .step_by(0.01)
-                      .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
-                      .custom_parser(|s| {
-                          s.trim().trim_end_matches('%').trim().parse::<f64>()
-                              .ok().map(|p| p / 100.0)
-                      })
-                      .text("Glass tint"))
+            if crate::rail::rail_row_f32(
+                    ui, &self.active_palette, "Glass tint", &mut tint,
+                    crate::rail::Rail::new(0.0, 0.95).step(0.01),
+                    |v| format!("{:.0}%", v * 100.0),
+                    |s| s.trim().trim_end_matches('%').trim()
+                        .parse::<f64>().ok().map(|p| p / 100.0))
                 .on_hover_text(
                     "How dark the glass smokes the desktop behind the \
                      scope —\nfully clear on the left, nearly opaque on \
@@ -533,7 +533,7 @@ impl Shell {
     }
 
     fn ui_settings_appearance(&mut self, ui: &mut egui::Ui) {
-        section(ui, "APPEARANCE", self.active_palette.muted);
+        section(ui, "APPEARANCE", self.active_palette.ink_2);
         // the scope's PHOSPHOR color (P7 Green, Amber…) — labeled
         // "Beam" to distinguish from the UI "Theme" combo below
         egui::ComboBox::from_label("Beam")
@@ -590,7 +590,7 @@ impl Shell {
                 }
                 ui.label(egui::RichText::new("undo · redo")
                     .small()
-                    .color(self.active_palette.muted));
+                    .color(self.active_palette.ink_2));
             });
             ui.horizontal(|ui| {
                 ui.label(if count == 1 { "Custom beam" }
@@ -847,7 +847,7 @@ impl Shell {
     }
 
     fn ui_settings_kit(&mut self, ui: &mut egui::Ui) {
-        section(ui, "SIGNAL KIT", self.active_palette.muted)
+        section(ui, "SIGNAL KIT", self.active_palette.ink_2)
             .on_hover_text(
                 "Tiny shareable signal-transform chains (.phoskit): \
                  each stage bends the audio before it becomes light — \
@@ -951,7 +951,7 @@ impl Shell {
     }
 
     fn ui_settings_performance(&mut self, ui: &mut egui::Ui) {
-        section(ui, "PERFORMANCE", self.active_palette.muted);
+        section(ui, "PERFORMANCE", self.active_palette.ink_2);
         let fps_label = match self.settings.max_fps {
             0 => "Monitor".to_string(),
             fps if fps < 0 => "Uncapped".to_string(),
@@ -1130,8 +1130,10 @@ impl Shell {
         let font = egui::FontId::monospace(13.0);
         let galley = ui.painter().layout_no_wrap(
             label.to_string(), font.clone(), self.active_palette.ink);
+        // the bevel's height (bevel_base), so a row of carved and
+        // bevelled controls has one top edge
         let desired = egui::vec2(galley.size().x + 18.0,
-                                 galley.size().y + 10.0);
+                                 galley.size().y + 8.0);
         let (rect, response) =
             ui.allocate_exact_size(desired, egui::Sense::click());
         let pressed = response.is_pointer_button_down_on();
@@ -1185,7 +1187,7 @@ impl Shell {
                     ui.label(egui::RichText::new(
                         "no apps are playing right now — start some \
                          sound, then Refresh (⟳ in the toolbar)")
-                        .color(self.active_palette.muted));
+                        .color(self.active_palette.ink_2));
                 }
                 for (id, label) in &apps {
                     let mut ticked = self.mix_selection.contains(id);
@@ -1230,7 +1232,7 @@ impl Shell {
                     "agents: phosphor ctl target \
                      mix:app:one+app:two")
                     .monospace().size(10.5)
-                    .color(self.active_palette.muted));
+                    .color(self.active_palette.ink_2));
             });
         if let Some(members) = start {
             self.actions.push(UiAction::StartMix(members));
@@ -1250,7 +1252,7 @@ impl Shell {
             return;
         }
         let mut open = self.manual_open;
-        let muted = self.active_palette.muted;
+        let quiet = self.active_palette.ink_2;
         egui::Window::new("Manual")
             .collapsible(false)
             .resizable(true)
@@ -1262,7 +1264,7 @@ impl Shell {
                     let head = |ui: &mut egui::Ui, text: &str| {
                         ui.add_space(6.0);
                         ui.label(egui::RichText::new(text)
-                            .monospace().size(12.0).color(muted));
+                            .monospace().size(12.0).color(quiet));
                         ui.separator();
                     };
                     head(ui, "THE SCOPE");
@@ -1441,7 +1443,7 @@ impl Shell {
                         {
                             ui.label(egui::RichText::new(
                                 phoskit::op_description(&op))
-                                .small().color(self.active_palette.muted));
+                                .small().color(self.active_palette.ink_2));
                             for (slot, (key, _, low, high)) in
                                 table.iter().enumerate()
                             {
@@ -1449,10 +1451,11 @@ impl Shell {
                                     &mut editor.stages[index].1[slot];
                                 // same slider language as the main
                                 // row: accent-filled track, mono value
-                                if ui.add(egui::Slider::new(
-                                    value, *low..=*high)
-                                    .trailing_fill(true)
-                                    .text(*key))
+                                if crate::rail::rail_row(
+                                    ui, &self.active_palette, key, value,
+                                    crate::rail::Rail::new(*low, *high),
+                                    |v| format!("{v:.2}"),
+                                    |s| s.trim().parse().ok())
                                     .changed()
                                 {
                                     changed = true;
@@ -1606,7 +1609,7 @@ impl Shell {
                     dialog.source.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default())
-                    .small().color(self.active_palette.muted));
+                    .small().color(self.active_palette.ink_2));
                 ui.horizontal(|ui| {
                     ui.label("Title");
                     let response = ui.text_edit_singleline(&mut dialog.title);
@@ -1713,14 +1716,14 @@ impl Shell {
     }
 }
 
-/// A settings section header — muted, mono, letter-spaced (the
+/// A settings section header — quiet (ink_2), mono, letter-spaced (the
 /// terminal/NFO "quiet structural label" the design system wants).
-fn section(ui: &mut egui::Ui, title: &str, muted: egui::Color32)
+fn section(ui: &mut egui::Ui, title: &str, quiet: egui::Color32)
     -> egui::Response
 {
     ui.add_space(12.0);
     let response = ui.label(
-        egui::RichText::new(title).monospace().small().color(muted));
+        egui::RichText::new(title).monospace().small().color(quiet));
     ui.separator();
     response
 }
@@ -1743,7 +1746,8 @@ struct SliderSpec<'a> {
     drag_speed: f64,
 }
 
-fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
+fn data_slider(ui: &mut egui::Ui, palette: &crate::theme::Palette,
+               spec: SliderSpec, value: &mut f32,
                text_ids: &mut std::collections::HashSet<egui::Id>)
                -> bool {
     let SliderSpec {
@@ -1754,12 +1758,10 @@ fn data_slider(ui: &mut egui::Ui, spec: SliderSpec, value: &mut f32,
     control_group(ui, name.trim_end_matches("\nAUTO"), 218.0, |ui| {
     ui.add_enabled_ui(enabled, |ui| {
         ui.add_sized([40.0, 26.0], egui::Label::new(name).wrap());
-        ui.spacing_mut().slider_width = 100.0;
-        changed |= ui
-            .add(egui::Slider::new(value, minimum..=maximum)
-                 .logarithmic(logarithmic)
-                 .show_value(false)
-                 .trailing_fill(true))
+        changed |= crate::rail::Rail::new(minimum as f64, maximum as f64)
+            .logarithmic(logarithmic)
+            .width(100.0)
+            .show_f32(ui, palette, value)
             .on_hover_text(tooltip)
             .changed();
         // the readout is DATA: mono, real units, still draggable and

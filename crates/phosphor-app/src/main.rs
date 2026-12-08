@@ -37,6 +37,7 @@ mod overlay;
 mod player;
 mod protocol;
 mod raster_worker;
+mod rail;
 mod render;
 mod shell;
 mod signals;

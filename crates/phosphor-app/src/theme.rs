@@ -285,12 +285,14 @@ impl Palette {
         // NO override_text_color: it forced `ink` onto accent-filled
         // selection rows too (ink-on-pink — the theme-picker clash).
         // Text color flows from each widget's fg_stroke; selected rows
-        // get `on_accent` via selection.stroke below.
+        // keep `ink` over the 22 % wash via selection.stroke below.
         visuals.override_text_color = None;
         visuals.weak_text_alpha = 0.7; // was 0.55 — part of "hard to read"
         visuals.hyperlink_color = self.accent;
-        visuals.selection.bg_fill = self.accent;
-        visuals.selection.stroke = egui::Stroke::new(1.0, self.on_accent);
+        // "selected" is a wash, not a slab: the accent at 22 % over the
+        // surface, text stays ink (design 3.5, item 21)
+        visuals.selection.bg_fill = lerp(self.surface, self.accent, 0.22);
+        visuals.selection.stroke = egui::Stroke::new(1.0, self.ink);
 
         // Flat, hairline-framed widgets — but more *defined* than a bare
         // hairline: resting buttons carry a line_strong frame and read as
@@ -466,6 +468,16 @@ fn lerp_rgba(a: Color32, b: Color32, t: f32) -> Color32 {
     let [br, bg, bb, ba] = b.to_srgba_unmultiplied();
     Color32::from_rgba_unmultiplied(mix(ar, br), mix(ag, bg), mix(ab, bb),
                                     mix(aa, ba))
+}
+
+/// The live beam as a chrome colour. Lent to chrome in two places
+/// only: the LIVE lamp and the current-row bar on the mini's sheet.
+/// Chrome never alters the beam itself.
+pub fn beam_ink(beam: [f32; 3]) -> Color32 {
+    let lift = |c: f32| {
+        (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
+    };
+    Color32::from_rgb(lift(beam[0]), lift(beam[1]), lift(beam[2]))
 }
 
 /// Public RGB lerp for callers easing a text/ink color (chrome.rs).

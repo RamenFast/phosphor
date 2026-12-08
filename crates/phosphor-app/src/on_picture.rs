@@ -19,6 +19,12 @@ const EDGE: f32 = 8.0;
 const NARROW: f32 = 240.0;
 /// The hover edge's share of the ink: blossom dark's `line_strong` (82/255).
 const EDGE_INK: f32 = 0.32;
+
+/// The quieter on-picture ink (`on_scrim_2`), for a line of status laid
+/// on the picture by the shell itself ("no signal").
+pub(crate) fn quiet_ink() -> Color32 {
+    ink(ON_SCRIM_2, 1.0)
+}
 const ART: f32 = 24.0;
 const ART_GAP: f32 = 8.0;
 const PAD_X: f32 = 6.0;

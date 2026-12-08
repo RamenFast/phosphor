@@ -74,16 +74,18 @@ fn external_metadata(ui: &mut egui::Ui, title: &str, identity: &str,
         });
 }
 
-fn transport_seek(ui: &mut egui::Ui, shown: &mut f64, duration: f64) -> egui::Response {
+fn transport_seek(ui: &mut egui::Ui, palette: &crate::theme::Palette,
+                  shown: &mut f64, duration: f64) -> egui::Response {
     ui.push_id("local-seek", |ui| {
         ui.horizontal(|ui| {
             let digits = format_time(duration).len().max(5);
             let time = format!("{:>digits$} / {:>digits$}", format_time(*shown), format_time(duration));
             let width = transport_text_width(ui, &time);
-            ui.spacing_mut().slider_width =
+            let rail_width =
                 (ui.available_width() - width - ui.spacing().item_spacing.x).max(1.0);
-            let response = ui.add(egui::Slider::new(shown, 0.0..=duration)
-                .show_value(false).trailing_fill(true))
+            let response = crate::rail::Rail::new(0.0, duration)
+                .width(rail_width).hairline()
+                .show(ui, palette, shown)
                 .on_hover_text("Track position — drag to seek");
             ui.add_sized([width, ui.spacing().interact_size.y],
                 egui::Label::new(egui::RichText::new(time).monospace()).truncate());
@@ -420,9 +422,8 @@ impl Shell {
             });
             transport_group(ui, "local-volume", volume_width, |ui| {
                 let mut volume = self.settings.playback_volume;
-                if ui.add(egui::Slider::new(&mut volume, 0.0..=1.0)
-                          .show_value(false)
-                          .trailing_fill(true))
+                if crate::rail::Rail::new(0.0, 1.0)
+                    .show_f32(ui, &self.active_palette, &mut volume)
                     .on_hover_text("Track volume — just this stream, not \
                                     the whole system")
                     .changed()
@@ -485,7 +486,8 @@ impl Shell {
         if let Some(duration) = self.player.duration.filter(|d| *d > 0.0) {
             let live_position = self.engine.playback_position_seconds();
             let mut shown = self.player.drag_position.unwrap_or(live_position).min(duration);
-            let response = transport_seek(ui, &mut shown, duration);
+            let response = transport_seek(
+                ui, &self.active_palette, &mut shown, duration);
             if response.dragged() || response.changed() {
                 self.player.drag_position = Some(shown);
                 self.player.seek_debounce = Some((shown, Instant::now()));
@@ -533,7 +535,7 @@ impl Shell {
                 (Some(title), None) => title.clone(),
                 _ => String::new(),
             };
-            external_metadata(ui, &what, &player.identity, self.active_palette.muted);
+            external_metadata(ui, &what, &player.identity, self.active_palette.ink_2);
         });
     }
 
@@ -744,7 +746,8 @@ mod tests {
                         "filename escaped the transport width");
                 });
                 let mut shown = shown;
-                let seek = transport_seek(ui, &mut shown, 7200.0);
+                let seek = transport_seek(
+                    ui, &crate::theme::palette("basalt"), &mut shown, 7200.0);
                 assert!(seek.rect.width() > bounds.width() * 0.65,
                     "seek axis did not receive the available row width");
                 assert!(ui.min_rect().right() <= bounds.right() + 0.1,

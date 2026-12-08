@@ -341,6 +341,8 @@ impl Shell {
         }
         let screen = ctx.content_rect();
         let palette = self.active_palette;
+        // the beam, lent to the sheet's current-row bar (design 3.5)
+        let beam = crate::theme::beam_ink(self.current_theme().beam_color);
         let fade = (menu.page_since.elapsed().as_secs_f32() / PAGE_FADE)
             .min(1.0);
         if fade < 1.0 {
@@ -357,7 +359,7 @@ impl Shell {
                     ink: on_scrim,
                     ink_2: Color32::from_gray(170),
                     hover: Color32::from_white_alpha(26),
-                    bar: palette.accent,
+                    bar: beam,
                     line: Color32::from_white_alpha(90),
                     cell: mix(Color32::BLACK, palette.accent, 0.45),
                     pitch,
