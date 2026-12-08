@@ -1,5 +1,19 @@
 # Handoff — next session starts here
 
+## v4.12.0 CUT, not published (December 8, 2026 — the grid as a frame, the float's Trace backing)
+
+Branch `nexus/desktop-pass`, on top of 4.11.0 (`29cf349`). Nothing is pushed or tagged. Feature commits `d6cd26f` (graticule), `fe292a6` (Trace).
+
+- **The graticule is a frame of reference.** One division is the same amplitude at any gain, the phone's law
+  `(0.1125 * gain).clamp(0.035, 0.55)`; the octave folding that added and dropped divisions as the gain moved is gone (Ben: 「The grid should be
+  something that gives the user an objective *frame* of reference」). With auto gain on, the grid now breathes with the gain, as on the phone.
+- **Trace backing for the float.** `float backing trace` (cells: Off / Soft / Solid / Trace): dark only near the beam, the rest of the screen
+  untouched (Ben: 「adaptive darkness so that the beam "forges it's own path" of darkness」). Off was already the beam alone.
+
+Proven: REPRO "The graticule is a frame of reference", "The float's Trace backing". **Not seen:** either on Ben's desk; Trace over a real game.
+
+**Next** (Ben's list, 12-08): a scoped player's cover art in the rail; the HDR trial.
+
 ## v4.11.0 CUT, not published (December 8, 2026 — the mini's frame)
 
 Branch `nexus/desktop-pass`, on top of 4.10.0 (`e862e66`, package smoke `23e35ba`). Nothing is pushed or tagged. Feature commit `104d405`.
