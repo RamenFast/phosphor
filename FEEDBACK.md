@@ -74,3 +74,4 @@ Rules:
 - 2026-12-08 [question] "I set max fps to 480 and it seems fixed and 165, is this a technical limitation?"
 - 2026-12-08 [bugfix] Glass does not work in fullscreen ("glass wasn't working in fullscreen, seems to work otherwise").
 - 2026-12-08 [ui] (15:14, on 4.13.0) "I actually agree with your origional style choice of having the playback on the bottom now, this just isn't looking quite right... seems like a block that's out of place in the top left... I'll leave the design of that totally up to you. other stuff working well though". The transport goes back to the bottom rail; the rest of 4.13.0 stays.
+- 2026-12-26 [ask] README facelift: "it looks like my github, especially the phosphor and phosphor mobile-dev and phosphos-web repos could use a facelift/updated screenshots."

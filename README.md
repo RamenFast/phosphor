@@ -1,7 +1,7 @@
 # Phosphor
 
 <p align="center">
-  <img src="docs/phosphor-demo.gif" alt="Phosphor tracing Attack Vector live — a real capture from the app's own clip recorder" width="440"><br>
+  <img src="docs/readme/window.webp" width="900" alt="The Phosphor window: a swallow drawn in green light by a stereo audio file, one thin strip of controls above it and the playback rail below"><br>
   <em>A GPU oscilloscope for everything your PC plays.</em>
 </p>
 
@@ -12,87 +12,76 @@
   <img alt="Language: Rust" src="https://img.shields.io/badge/rust-one%20engine-b7410e">
 </p>
 
-In XY mode the left channel moves the beam horizontally, the right channel
-vertically — so "oscilloscope music" (Jerobeam Fenderson et al.) draws its
-hidden pictures on screen, and any stereo track has a shape worth watching.
-The beam behaves like a real P7 CRT: brightness falls as it moves faster,
-and the phosphor decays in two layers — a blue-white flash where it lands,
-a colored glow that lingers.
+That bird is a sound file. In XY mode the left channel moves the beam
+sideways and the right channel moves it up and down, so music written for an
+oscilloscope draws its hidden pictures on screen, and any stereo track has a
+shape worth watching.
 
-> The animation above is a real Phosphor capture, exported straight from
-> the app's own clip recorder.
+The beam behaves like a real P7 CRT. It dims as it moves faster, and the
+phosphor decays in two layers: a blue-white flash where the beam lands, and
+a colored glow that lingers. One Rust engine draws all of it, on the GPU at
+your monitor's refresh rate, from native PipeWire audio. What you export is
+rendered by that same engine.
 
-**v4 is the full-Rust instrument**: one engine, `egui + wgpu` chrome,
-native PipeWire capture, zero Python, zero fallback paths. It holds the
-monitor's refresh rate with the GPU nearly idle (3,400 fps uncapped where
-v3 ceilinged at 163), and everything it renders offline is byte-exact
-with what you saw live.
-
-## v3 → v4, honestly
-
-| | v3.5 (Python/GTK) | v4.0 (Rust) |
-|---|---|---|
-| Live ceiling, 2560×1440 | 163 fps (GTK frame clock) | monitor-locked; 3,400 fps uncapped |
-| CPU renderer on noise | 3 fps | ~26 fps engine, on its own thread — the UI stays at panel rate |
-| Signal engines | two (Python + Rust core, kept in parity) | **one** |
-| Audio | pactl/parec subprocesses | native PipeWire (capture, playback, gapless, vacuum) |
-| Mix several apps into one beam | — | ✅ the light-streams panel |
-| Control another player (Spotify…) | watched titles only | **watches and drives** — the transport controls whatever the beam scopes |
-| Track notifications with album art | — | ✅ systemwide |
-| Agent surface | none | `probe · ctl · tap · feed · kit · schema` over a control socket |
-| Single instance | GTK gave it for free | ✅ second launch focuses the first, files forward |
-| Chrome | 7 GTK styles | 11 token-driven looks, IBM Plex + JetBrains Mono type |
-| Studio scene compiler | ✅ v3.5 | returns in Rust after 4.0 ([#1](https://github.com/RamenFast/phosphor/issues/1)) |
-| Render-ahead precompute | ✅ | retired by design — the GPU reconstructs in realtime ([#2](https://github.com/RamenFast/phosphor/issues/2)) |
+[Install](#install) · [Manual](docs/MANUAL.md) · [For agents](#for-agents)
 
 ## Drawn by sound
 
-Each shape below is just a stereo audio file, traced by the beam — saved
-with the snapshot button:
-
 <p align="center">
-  <img src="docs/gallery-ufo.png" width="200" alt="A flying saucer traced by the oscilloscope beam">
-  <img src="docs/gallery-heart.png" width="200" alt="A heart traced by the oscilloscope beam">
-  <img src="docs/gallery-sphere.png" width="200" alt="A wireframe sphere traced by the oscilloscope beam">
-  <img src="docs/gallery-takens.png" width="200" alt="A 3D Takens attractor of live music">
-</p>
-
-## In use
-
-<p align="center">
-  <img src="docs/inuse-full.png" width="860" alt="Phosphor 4.0 playing Attack Vector: Blossom Dark chrome, auto-gain tag, mono readouts"><br>
-  <sub>v4.0 in Blossom Dark — Attack Vector mid-cube, auto-gain breathing, every readout in real units.</sub>
+  <img src="docs/readme/song.webp" width="640" alt="Sixteen seconds of one song on the scope: a swallow beats its wings, folds into a turning rosette, and becomes a lamb"><br>
+  <sub>Sixteen seconds of one stereo file, <i>Shchedryk</i>, rendered with <code>phosphor render</code>. There is no video track: the notes are the drawing.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/spotify-transport.png" width="700" alt="The transport driving Spotify: brakence — introvert, via Spotify"><br>
-  <sub>Scoping Spotify? The transport <b>drives Spotify</b> — prev/pause/next straight over MPRIS.</sub>
+  <img src="docs/readme/figure-heart.webp" width="205" alt="A heart traced by the beam">
+  <img src="docs/readme/figure-snowflake.webp" width="205" alt="A snowflake traced by the beam">
+  <img src="docs/readme/figure-rosette.webp" width="205" alt="An eight-petalled rosette traced in ice blue">
+  <img src="docs/readme/figure-knot-cyan.webp" width="205" alt="A knot traced in cyan">
+</p>
+
+## The window
+
+The scope is the whole window. A thin strip of controls lies along the top,
+playback along the bottom, and both fade out while something plays.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/settings.webp" alt="The settings drawer open on the right, over the running scope"></td>
+    <td width="50%"><img src="docs/readme/menu.webp" alt="The right-click menu over a heart: mode, beam, theme, gain, grid, glass, stats"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Settings slide over the picture and leave it where it is.</sub></td>
+    <td align="center"><sub>Right-click for everything you change while watching.</sub></td>
+  </tr>
+</table>
+
+### Float it over your work, or a game
+
+<p align="center">
+  <img src="docs/readme/float.webp" width="860" alt="The scope floating with no window over a terminal, where phosphor's own commands have just been run"><br>
+  <sub>Press <b>P</b>, or run <code>phosphor ctl float on</code>. The scope hangs above everything, a fullscreen game included, and never takes a click or the focus.<br>Needs Wayland with wlr-layer-shell; on X11, P pins the window on top instead.</sub>
 </p>
 
 ## Eleven ways to see sound
 
 <p align="center">
-  <img src="docs/modes.png" width="860" alt="All eleven display modes on the same track"><br>
-  <sub>One track, eleven instruments: XY scope art · goniometer · swirl · dots · waveform · ring · spectrum · radial · tunnel — and two true-3D views, the Takens attractor and the time helix, both orbitable by mouse.</sub>
+  <img src="docs/readme/modes.webp" width="860" alt="All eleven display modes at the same moment of the same track"><br>
+  <sub>The same moment of the same track, eleven ways: XY · goniometer · swirl · dots · Takens attractor · time helix · waveform · ring · spectrum · radial · tunnel. The attractor and the helix are true 3D; turn them with the mouse.</sub>
+</p>
+
+## The beam's colors
+
+<p align="center">
+  <img src="docs/readme/beams.webp" width="560" alt="The same rosette in nine phosphors: green, amber, ice blue, white, vaporwave, red, ultraviolet, solar gold and cyan">
+  <img src="docs/cycle-demo.gif" width="290" alt="A custom beam crossfading from green to ice blue to pink while it draws"><br>
+  <sub>Nine phosphors, and a tenth you mix yourself: up to three colors that crossfade on a timer, or step once per song.</sub>
 </p>
 
 ## Twelve rooms to see it in
 
 <p align="center">
-  <img src="docs/styles.png" width="700" alt="Five of the twelve chrome themes: Blossom Dark, Stonework 95, AMOLED, Paper, CRT Amber"><br>
-  <sub>Blossom Dark (default) · Stonework 95 · AMOLED · Paper · CRT Amber — plus Blossom, Light, Dark, Chromacore, Basalt, Afterglow (whose chrome remembers the beam color), and Fable — the storyteller's sea-green room the model that built v4 left behind. Different rooms, not different paint: the picker shows swatches so you can tell.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/glass.png" width="640" alt="The glass mini scope floating over a terminal, beam drawing over the text"><br>
-  <sub><b>Glass + mini:</b> an always-on-top square of pure beam, the desktop showing through. (Here: drawing over the very terminal that shipped this release.)</sub>
-</p>
-
-## The beam learns color
-
-<p align="center">
-  <img src="docs/cycle-demo.gif" width="360" alt="The beam color cycle: Attack Vector traced while the phosphor crossfades green, then ice blue, then vaporwave pink"><br>
-  <sub><b>The color cycle, live:</b> up to three phosphors crossfading on your timer — or one color step per song. Rendered by <code>phosphor render</code> itself: exports carry the cycle exactly as the screen did.</sub>
+  <img src="docs/readme/rooms.webp" width="860" alt="Six of the twelve themes: Blossom Dark, Stonework 95, Paper, CRT Amber, Chromacore and Fable"><br>
+  <sub>Blossom Dark (default) · Stonework 95 · Paper · CRT Amber · Chromacore · Fable. Also Blossom, Light, Dark, AMOLED, Basalt, and Afterglow, whose chrome takes the color of the beam.</sub>
 </p>
 
 ## What it does
@@ -105,10 +94,8 @@ with the snapshot button:
   Phosphor, and when the beam scopes another player with no local
   track loaded, **Phosphor's transport drives that player** (a loaded
   track always keeps the deck — resuming takes the beam back).
-- **Float over a game** (4.8) — P hangs the scope above everything,
-  a fullscreen game included, and it never takes a click or the
-  focus (Wayland with wlr-layer-shell). `phosphor ctl float toggle`
-  binds it to any key.
+- **Float over a game**: size it, place it by hand and choose its backing.
+  `phosphor ctl float toggle` binds it to any key.
 - **Tell you what's playing** — a systemwide notification with the album
   art on every track change (yours or the scoped player's). Toggleable.
 - **A real beam** — analytic Gaussian beam integral, linear-light
@@ -116,9 +103,9 @@ with the snapshot button:
   at any gain (as on mobile); GPU (wgpu) and
   SIMD-CPU renderers sharing one beam model, byte-compared in CI-grade
   tests. The CPU raster runs on its own worker thread.
-- **Beam color cycle** (4.1) — the Custom phosphor takes up to
+- **Beam color cycle** — the Custom phosphor takes up to
   **three colors** that crossfade on your timer (one stays static, two
-  ping-pong, three walk the ring) — or, since 4.2, advance **one color
+  ping-pong, three walk the ring) — or advance **one color
   per song** (yours or the scoped player's) and rest in between.
   Exports re-live the exact colors; chrome that follows the beam
   follows the cycle. Sub-second timer transitions sit behind an
@@ -142,40 +129,42 @@ with the snapshot button:
 
 ## Install
 
-Grab the [latest release](https://github.com/RamenFast/phosphor/releases/latest).
+Packages are on the [latest release](https://github.com/RamenFast/phosphor/releases/latest)
+page. The pictures above are version 4.13; if the newest package there is
+older, build from source to get this window.
 
-**Debian · Ubuntu · Mint (.deb)** — or just double-click it:
-
-```bash
-sudo apt install ./phosphor_4.13.1_amd64.deb
-```
-
-**Fedora · openSUSE (.rpm)** *(built on Mint, `rpm --test`-verified — reports welcome)*:
+**Debian · Ubuntu · Mint (.deb)**, or double-click it:
 
 ```bash
-sudo dnf install ./phosphor-4.13.1-1.x86_64.rpm
+sudo apt install ./phosphor_*_amd64.deb
 ```
 
-**From source** (any Linux; Rust 1.96+):
+**Fedora · openSUSE (.rpm)** *(built on Mint and checked with `rpm --test`; reports welcome)*:
+
+```bash
+sudo dnf install ./phosphor-*.x86_64.rpm
+```
+
+**From source** (any Linux, Rust 1.96+):
 
 ```bash
 git clone https://github.com/RamenFast/phosphor.git && cd phosphor
-# build deps — Debian/Ubuntu/Mint:
-sudo apt install build-essential libpipewire-0.3-dev scdoc
-# Fedora:  sudo dnf install gcc pipewire-devel scdoc
+# build deps, Debian/Ubuntu/Mint:
+sudo apt install build-essential pkg-config libclang-dev libpipewire-0.3-dev
+# Fedora:  sudo dnf install gcc pkgconf clang-devel pipewire-devel
 cargo build --release
 sudo install -m755 target/release/phosphor /usr/local/bin/phosphor
 ```
 
-Runtime needs: PipeWire (any modern distro), Vulkan drivers for the GPU
-renderer (`libvulkan1` — the CPU renderer works without), `ffmpeg` for
-mp4 clips and `.phos`-from-anything renders.
+It runs on PipeWire (any modern distro). The GPU renderer needs Vulkan
+drivers and `libvulkan1`; the CPU renderer works without them. `ffmpeg`
+makes the mp4 clips and turns any audio file into a `.phos`.
 
-**Verify it breathes:**
+**Check that it breathes:**
 
 ```bash
-phosphor --version   # phosphor 4.13.1 (v4)
-phosphor             # the scope; second launches focus this one
+phosphor --version
+phosphor             # the scope; a second launch focuses this one
 ```
 
 ## The panel applet (Cinnamon only)
@@ -228,6 +217,28 @@ and a new scope mode with memory, *Recurrence Bloom* — lives in
 
 The [manual](docs/MANUAL.md) covers everything in detail — there's a
 copy inside the app too (the book icon, left of the gear).
+
+## Where it came from
+
+<details>
+<summary>v3 was Python and GTK, v4 is all Rust. What changed, measured in July 2026.</summary>
+
+| | v3.5 (Python/GTK) | v4.0 (Rust) |
+|---|---|---|
+| Live ceiling, 2560×1440 | 163 fps (GTK frame clock) | monitor-locked; 3,400 fps uncapped |
+| CPU renderer on noise | 3 fps | ~26 fps engine, on its own thread — the UI stays at panel rate |
+| Signal engines | two (Python + Rust core, kept in parity) | **one** |
+| Audio | pactl/parec subprocesses | native PipeWire (capture, playback, gapless, vacuum) |
+| Mix several apps into one beam | — | ✅ the light-streams panel |
+| Control another player (Spotify…) | watched titles only | **watches and drives** — the transport controls whatever the beam scopes |
+| Track notifications with album art | — | ✅ systemwide |
+| Agent surface | none | `probe · ctl · tap · feed · kit · schema` over a control socket |
+| Single instance | GTK gave it for free | ✅ second launch focuses the first, files forward |
+| Chrome | 7 GTK styles | 11 token-driven looks, IBM Plex + JetBrains Mono type |
+| Studio scene compiler | ✅ v3.5 | returns in Rust after 4.0 ([#1](https://github.com/RamenFast/phosphor/issues/1)) |
+| Render-ahead precompute | ✅ | retired by design — the GPU reconstructs in realtime ([#2](https://github.com/RamenFast/phosphor/issues/2)) |
+
+</details>
 
 ## License & credits
 
